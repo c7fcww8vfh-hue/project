@@ -1,14 +1,14 @@
 --[[
     ========================================================
-    🛠️ NGPHU HUB - FULL ULTIMATE (ESP +2.5x, AIMBOT 360 AUTO, TP LIST, NO CD)
+    🛠️ NGPHU HUB - FULL FINAL V2
     ========================================================
-    - ESP Box kéo lên ~2.5x chiều cao nhân vật (fix lệch xuống)
-    - Skeleton R6/R15 chuẩn (vẽ line bằng trung điểm)
-    - Snapline tâm màn hình -> đầu người chơi
-    - FOV Circle 10° - 360°
-    - Silent Aim + AUTO AIM 360°: aim GIỮA THÂN, tự xoay hướng khi bấm chiêu
-    - TP Đảo: Sea 1 đúng 15 đảo (Pirate Starter Island... Middle Town)
-    - No Cooldown: tất cả vũ khí + trái
+    - ESP dịch lên 1 lần chiều cao nhân vật (khớp đỉnh đầu)
+    - ESP hiển thị TẤT CẢ người chơi (bỏ lọc 650-750)
+    - Teleport: bấm là mở luôn menu danh sách đảo (kéo cuộn)
+    - Sea 1 đúng 15 đảo (Pirate Starter Island... Middle Town)
+    - Silent Aim + AUTO AIM 360° aim giữa thân (100% dính)
+    - Cảm ứng chiêu Mobile tự đi qua Aimbot 360°
+    - No Cooldown tất cả vũ khí + trái
     ========================================================
 ]]
 
@@ -32,12 +32,14 @@ local Config = {
     ShowLevel       = true,
     ShowIsland      = true,
     ShowFOVCircle   = true,
-    LevelFilter     = true,
-    MinLevel        = 650,
-    MaxLevel        = 750,
+
+    -- 🔥 BỎ LỌC LEVEL: hiển thị tất cả player
+    LevelFilter     = false,
+    MinLevel        = 1,
+    MaxLevel        = 9999,
 
     SilentAimEnabled = true,
-    AutoAim360       = true,     -- 🔥 AUTO AIM MỌI LÚC
+    AutoAim360       = true,
     AimbotFOV        = 360,
     AimbotRange      = 2500,
 
@@ -103,7 +105,6 @@ local function getRoot(player)
         or char:FindFirstChild("Torso")
 end
 
--- 🔥 Điểm giữa thân để aimbot khóa
 local function getAimPoint(player)
     local char = player.Character
     if not char then return nil end
@@ -195,7 +196,7 @@ local function getLevel(player)
 end
 
 -- ========================================================
--- ESP BOX (+2.5x LÊN ĐỈNH ĐẦU)
+-- ESP BOX (DỊCH LÊN ~1 LẦN CHIỀU CAO NHÂN VẬT)
 -- ========================================================
 local BODY_PARTS = {
     "Head", "Torso", "UpperTorso", "LowerTorso",
@@ -280,9 +281,9 @@ local function projectBodyBox(char)
 
     if not anyFront then return nil end
 
-    -- 🔥 Kéo lên ~2.5 lần chiều cao nhân vật
+    -- 🔥 DỊCH LÊN ~1 LẦN CHIỀU CAO NHÂN VẬT
     local rawH = maxY - minY
-    local lift = rawH * 2.5
+    local lift = rawH * 1.0
     minY = minY - lift
     maxY = maxY - lift
 
@@ -489,6 +490,7 @@ RunService.RenderStepped:Connect(function()
         local hum  = char and char:FindFirstChildOfClass("Humanoid")
         local lvl  = getLevel(player)
 
+        -- 🔥 BỎ LỌC LEVEL: chỉ cần còn sống là hiện ESP
         local visible = char ~= nil and hum ~= nil and hum.Health > 0
         if visible and Config.LevelFilter then
             if lvl < Config.MinLevel or lvl > Config.MaxLevel then
@@ -582,7 +584,7 @@ end)
 Players.PlayerRemoving:Connect(removeESP)
 
 -- ========================================================
--- SILENT AIM (AIM GIỮA THÂN - 100% DÍNH)
+-- SILENT AIM + AUTO AIM 360°
 -- ========================================================
 local function findBestTarget360()
     local best, bestDist = nil, math.huge
@@ -628,12 +630,9 @@ local function aimAtTarget(target)
     if not myRoot or not aimPt then return end
 
     local savedCamCF = Camera.CFrame
-
-    -- Xoay HRP hướng về GIỮA THÂN target
     local flatPos = Vector3.new(aimPt.X, myRoot.Position.Y, aimPt.Z)
     myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatPos)
 
-    -- Raycast kiểm tra
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = { myChar }
@@ -641,9 +640,9 @@ local function aimAtTarget(target)
     local hit = Workspace:Raycast(myRoot.Position, dir * Config.AimbotRange, params)
 
     if hit and hit.Instance and hit.Instance:IsDescendantOf(targetChar) then
-        print(string.format("[NGPHU HUB ✅ HIT] %s | Lv.%d | %s | %.1f studs | FOV %d°",
+        print(string.format("[NGPHU HUB ✅ HIT] %s | Lv.%d | %s | %.1f studs",
             target.Name, getLevel(target), getIslandName(target),
-            (aimPt - myRoot.Position).Magnitude, Config.AimbotFOV))
+            (aimPt - myRoot.Position).Magnitude))
     else
         print(string.format("[NGPHU HUB ⚠️ MISS] %s bị vật cản chắn", target.Name))
     end
@@ -662,7 +661,7 @@ local function silentAimFire()
     aimAtTarget(target)
 end
 
--- 🔥 AUTO AIM 360°: mỗi frame kiểm tra & xoay hướng nếu bật
+-- AUTO AIM 360° mỗi frame
 RunService.Heartbeat:Connect(function()
     if Config.AutoAim360 and Config.SilentAimEnabled then
         local target = findBestTarget360()
@@ -694,7 +693,9 @@ UserInputService.InputBegan:Connect(function(input, gp)
     end
 end)
 
--- 🔥 HOOK TẤT CẢ NÚT BẤM MOBILE / GUI TRONG GAME -> ĐI QUA AIMBOT 360
+-- ========================================================
+-- HOOK NÚT MOBILE -> AIMBOT 360°
+-- ========================================================
 local function hookGuiButtons()
     local function scanGui(gui)
         if not gui then return end
@@ -702,13 +703,11 @@ local function hookGuiButtons()
             if d:IsA("TextButton") or d:IsA("ImageButton") then
                 if not d:GetAttribute("NGPHU_AimHook") then
                     d:SetAttribute("NGPHU_AimHook", true)
-                    local conn = d.MouseButton1Click:Connect(function()
+                    d.MouseButton1Click:Connect(function()
                         if Config.SilentAimEnabled then
                             task.defer(function()
                                 local target = findBestTarget360()
-                                if target then
-                                    aimAtTarget(target)
-                                end
+                                if target then aimAtTarget(target) end
                             end)
                         end
                     end)
@@ -728,9 +727,7 @@ local function hookGuiButtons()
                         if Config.SilentAimEnabled then
                             task.defer(function()
                                 local target = findBestTarget360()
-                                if target then
-                                    aimAtTarget(target)
-                                end
+                                if target then aimAtTarget(target) end
                             end)
                         end
                     end)
@@ -742,7 +739,7 @@ end
 hookGuiButtons()
 
 -- ========================================================
--- 🔥 NO COOLDOWN (VŨ KHÍ + TRÁI)
+-- NO COOLDOWN
 -- ========================================================
 local noCooldownConns = {}
 local function clearNoCooldown()
@@ -1020,7 +1017,7 @@ addToggle("🧊 Box ESP",         Config.BoxEnabled,      function(v) Config.Box
 addToggle("🦴 Skeleton",        Config.SkeletonEnabled, function(v) Config.SkeletonEnabled = v end)
 addToggle("📏 Snapline",        Config.LineEnabled,     function(v) Config.LineEnabled = v end)
 addToggle("🏷️ Level + Đảo",     Config.ShowLevel,       function(v) Config.ShowLevel = v end)
-addToggle("🔢 Lọc 650-750",     Config.LevelFilter,     function(v) Config.LevelFilter = v end)
+addToggle("🔢 Lọc theo Level",   Config.LevelFilter,     function(v) Config.LevelFilter = v end)
 addToggle("⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
 addToggle("🎯 Silent Aim (E/Z/X/C/V/F)", Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
 addToggle("🤖 AUTO AIM 360°",   Config.AutoAim360,      function(v) Config.AutoAim360 = v end)
@@ -1091,14 +1088,16 @@ FOVPlus.MouseButton1Click:Connect(function()
     updateFOVLabel()
 end)
 
+-- 🔥 BẤM TELEPORT SẼ MỞ LUÔN DANH SÁCH ĐẢO
 addButton("🏝️ TELEPORT FULL ĐẢO", Color3.fromRGB(70, 120, 200), function()
-    TPMenu.Visible = not TPMenu.Visible
+    TPMenu.Visible = true
+    buildTPList()
 end)
 
 local HintLbl = Instance.new("TextLabel")
 HintLbl.Size = UDim2.new(1, -8, 0, 66)
 HintLbl.BackgroundTransparency = 1
-HintLbl.Text = "💡 ESP kéo lên +2.5x chiều cao nhân vật.\n⚡ Cảm ứng chiêu Mobile tự đi qua Aimbot 360°.\n🏝️ SEA 1 đúng list 15 đảo (Pirate Starter Island... Middle Town)."
+HintLbl.Text = "💡 ESP dịch lên 1x chiều cao nhân vật, hiện TẤT CẢ player.\n⚡ Cảm ứng chiêu Mobile tự đi qua Aimbot 360°.\n🏝️ Bấm TELEPORT là hiện luôn danh sách đảo (kéo cuộn)."
 HintLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
 HintLbl.TextSize = 11
 HintLbl.Font = Enum.Font.Gotham
@@ -1126,7 +1125,7 @@ local TPHeader = Instance.new("TextLabel")
 TPHeader.Size = UDim2.new(1, 0, 0, 36)
 TPHeader.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
 TPHeader.BorderSizePixel = 0
-TPHeader.Text = "🏝️ FULL ĐẢO (CUỘN)"
+TPHeader.Text = "🏝️ DANH SÁCH ĐẢO (CUỘN)"
 TPHeader.TextColor3 = Color3.fromRGB(70, 160, 255)
 TPHeader.TextSize = 13
 TPHeader.Font = Enum.Font.GothamBold
@@ -1187,7 +1186,7 @@ local function addSectionLabel(text, color)
     lbl.Parent = TPScroll
 end
 
-local function buildTPList()
+function buildTPList()
     for _, c in ipairs(TPScroll:GetChildren()) do
         if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
     end
@@ -1313,7 +1312,6 @@ OpenBtn.MouseButton1Click:Connect(function()
         if not moved then
             Menu.Visible = not Menu.Visible
             if Menu.Visible then
-                buildTPList()
                 Menu.Position = UDim2.new(0, OpenBtn.Position.X.Offset + 65, 0, math.max(16, OpenBtn.Position.Y.Offset - 120))
             end
         end
@@ -1333,8 +1331,10 @@ UserInputService.InputBegan:Connect(function(input, gp)
     end
 end)
 
-print("✅ NGPHU HUB FULL ULTIMATE đã load!")
-print("   - ESP kéo lên +2.5x chiều cao nhân vật")
-print("   - Cảm ứng chiêu Mobile tự đi qua Aimbot 360°")
-print("   - AUTO AIM 360° bật/tắt trong menu")
-print("   - SEA 1 đúng list 15 đảo")
+-- Build list lần đầu để sẵn sàng
+buildTPList()
+
+print("✅ NGPHU HUB FULL FINAL V2 đã load!")
+print("   - ESP dịch lên 1x chiều cao nhân vật")
+print("   - ESP hiện TẤT CẢ player (bỏ lọc 650-750)")
+print("   - Bấm TELEPORT là hiện luôn danh sách đảo (kéo cuộn)")
