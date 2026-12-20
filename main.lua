@@ -1,13 +1,12 @@
 --[[
     ========================================================
-    🛠️ NGPHU HUB - FULL FINAL V2
+    🛠️ NGPHU HUB - FULL FIX MOBILE AIM + TELEPORT MENU
     ========================================================
-    - ESP dịch lên 1 lần chiều cao nhân vật (khớp đỉnh đầu)
-    - ESP hiển thị TẤT CẢ người chơi (bỏ lọc 650-750)
-    - Teleport: bấm là mở luôn menu danh sách đảo (kéo cuộn)
-    - Sea 1 đúng 15 đảo (Pirate Starter Island... Middle Town)
-    - Silent Aim + AUTO AIM 360° aim giữa thân (100% dính)
-    - Cảm ứng chiêu Mobile tự đi qua Aimbot 360°
+    - FIX: Menu Teleport hiện ngay giữa màn hình khi bấm nút
+    - FIX: Mobile Aim hoạt động qua Touch + __namecall + Tool.Activate
+    - Nút nổi 🎯 AIM BẮN kéo được trên màn hình mobile
+    - ESP dịch lên 1x chiều cao nhân vật, hiện TẤT CẢ player
+    - Sea 1 đúng 15 đảo (Pirate Starter Island ... Middle Town)
     - No Cooldown tất cả vũ khí + trái
     ========================================================
 ]]
@@ -33,7 +32,7 @@ local Config = {
     ShowIsland      = true,
     ShowFOVCircle   = true,
 
-    -- 🔥 BỎ LỌC LEVEL: hiển thị tất cả player
+    -- Bỏ lọc level: hiện tất cả player
     LevelFilter     = false,
     MinLevel        = 1,
     MaxLevel        = 9999,
@@ -56,7 +55,7 @@ local Config = {
 }
 
 -- ========================================================
--- OVERLAY
+-- OVERLAY ESP
 -- ========================================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "NGPHUHUB_Overlay"
@@ -196,7 +195,7 @@ local function getLevel(player)
 end
 
 -- ========================================================
--- ESP BOX (DỊCH LÊN ~1 LẦN CHIỀU CAO NHÂN VẬT)
+-- ESP BOX (DỊCH LÊN 1X CHIỀU CAO)
 -- ========================================================
 local BODY_PARTS = {
     "Head", "Torso", "UpperTorso", "LowerTorso",
@@ -281,7 +280,6 @@ local function projectBodyBox(char)
 
     if not anyFront then return nil end
 
-    -- 🔥 DỊCH LÊN ~1 LẦN CHIỀU CAO NHÂN VẬT
     local rawH = maxY - minY
     local lift = rawH * 1.0
     minY = minY - lift
@@ -466,7 +464,7 @@ local function removeESP(player)
 end
 
 -- ========================================================
--- RENDER LOOP
+-- RENDER LOOP ESP
 -- ========================================================
 RunService.RenderStepped:Connect(function()
     updateFOVCircle()
@@ -490,7 +488,6 @@ RunService.RenderStepped:Connect(function()
         local hum  = char and char:FindFirstChildOfClass("Humanoid")
         local lvl  = getLevel(player)
 
-        -- 🔥 BỎ LỌC LEVEL: chỉ cần còn sống là hiện ESP
         local visible = char ~= nil and hum ~= nil and hum.Health > 0
         if visible and Config.LevelFilter then
             if lvl < Config.MinLevel or lvl > Config.MaxLevel then
@@ -584,7 +581,7 @@ end)
 Players.PlayerRemoving:Connect(removeESP)
 
 -- ========================================================
--- SILENT AIM + AUTO AIM 360°
+-- 🔥 AIMBOT 360° SYNC (MOBILE + PC)
 -- ========================================================
 local function findBestTarget360()
     local best, bestDist = nil, math.huge
@@ -621,119 +618,149 @@ local function findBestTarget360()
     return best
 end
 
-local function aimAtTarget(target)
-    if not target then return end
-    local myChar = LocalPlayer.Character
+-- 🔥 Snap ngay lập tức, KHÔNG yield (không task.wait)
+local function snapAimToTarget(target)
+    if not target then return nil end
     local myRoot = getRoot(LocalPlayer)
-    local targetChar = target.Character
     local aimPt = getAimPoint(target)
-    if not myRoot or not aimPt then return end
+    if not myRoot or not aimPt then return nil end
 
-    local savedCamCF = Camera.CFrame
+    local savedCam = Camera.CFrame
     local flatPos = Vector3.new(aimPt.X, myRoot.Position.Y, aimPt.Z)
     myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatPos)
-
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = { myChar }
-    local dir = (aimPt - myRoot.Position).Unit
-    local hit = Workspace:Raycast(myRoot.Position, dir * Config.AimbotRange, params)
-
-    if hit and hit.Instance and hit.Instance:IsDescendantOf(targetChar) then
-        print(string.format("[NGPHU HUB ✅ HIT] %s | Lv.%d | %s | %.1f studs",
-            target.Name, getLevel(target), getIslandName(target),
-            (aimPt - myRoot.Position).Magnitude))
-    else
-        print(string.format("[NGPHU HUB ⚠️ MISS] %s bị vật cản chắn", target.Name))
-    end
-
-    task.wait()
-    Camera.CFrame = savedCamCF
+    Camera.CFrame = savedCam
+    return aimPt
 end
 
 local function silentAimFire()
     if not Config.SilentAimEnabled then return end
     local target = findBestTarget360()
     if not target then
-        print("[NGPHU HUB SilentAim] Không có target trong FOV " .. Config.AimbotFOV .. "°")
+        print("[NGPHU HUB] Không có target trong FOV")
         return
     end
-    aimAtTarget(target)
+    local aimPt = snapAimToTarget(target)
+    if aimPt then
+        print(string.format("[NGPHU HUB ✅ AIM] %s | Lv.%d | %.1f studs",
+            target.Name, getLevel(target),
+            (aimPt - getRoot(LocalPlayer).Position).Magnitude))
+    end
 end
 
--- AUTO AIM 360° mỗi frame
+-- 🔥 AUTO AIM giữ hướng nhân vật về địch mỗi frame nếu bật
 RunService.Heartbeat:Connect(function()
     if Config.AutoAim360 and Config.SilentAimEnabled then
         local target = findBestTarget360()
         if target then
-            local myRoot = getRoot(LocalPlayer)
-            local aimPt = getAimPoint(target)
-            if myRoot and aimPt then
-                local savedCamCF = Camera.CFrame
-                local flatPos = Vector3.new(aimPt.X, myRoot.Position.Y, aimPt.Z)
-                myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatPos)
-                Camera.CFrame = savedCamCF
-            end
+            snapAimToTarget(target)
         end
     end
 end)
 
--- Phím tắt E/Z/X/C/V/F
+-- 🔥 HOOK __namecall: Bắt mọi lệnh Activate / FireServer / InvokeServer
+pcall(function()
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        if Config.SilentAimEnabled then
+            local method = getnamecallmethod()
+            if method == "FireServer" or method == "InvokeServer" or method == "Activate" then
+                local ok, name = pcall(function() return self.Name end)
+                if ok and name then
+                    local lower = tostring(name):lower()
+                    if method == "Activate"
+                    or lower == "comme_"
+                    or lower == "commf_"
+                    or lower:find("skill")
+                    or lower:find("attack")
+                    or lower:find("weapon")
+                    or lower:find("fruit") then
+                        local target = findBestTarget360()
+                        if target then snapAimToTarget(target) end
+                    end
+                end
+            end
+        end
+        return oldNamecall(self, ...)
+    end)
+end)
+
+-- 🔥 HOOK TOUCH MOBILE: Chạm màn hình là snap aim ngay trước khi nút chiêu nhận
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
+    if input.UserInputType == Enum.UserInputType.Touch
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        if Config.SilentAimEnabled then
+            local target = findBestTarget360()
+            if target then snapAimToTarget(target) end
+        end
+    end
+    -- Phím tắt PC
     if input.KeyCode == Enum.KeyCode.E
     or input.KeyCode == Enum.KeyCode.Z
     or input.KeyCode == Enum.KeyCode.X
     or input.KeyCode == Enum.KeyCode.C
     or input.KeyCode == Enum.KeyCode.V
     or input.KeyCode == Enum.KeyCode.F then
-        if Config.SilentAimEnabled then
-            silentAimFire()
-        end
+        if Config.SilentAimEnabled then silentAimFire() end
     end
 end)
 
--- ========================================================
--- HOOK NÚT MOBILE -> AIMBOT 360°
--- ========================================================
-local function hookGuiButtons()
-    local function scanGui(gui)
-        if not gui then return end
-        for _, d in ipairs(gui:GetDescendants()) do
-            if d:IsA("TextButton") or d:IsA("ImageButton") then
-                if not d:GetAttribute("NGPHU_AimHook") then
-                    d:SetAttribute("NGPHU_AimHook", true)
-                    d.MouseButton1Click:Connect(function()
-                        if Config.SilentAimEnabled then
-                            task.defer(function()
-                                local target = findBestTarget360()
-                                if target then aimAtTarget(target) end
-                            end)
-                        end
-                    end)
-                end
-            end
-        end
-    end
-
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg then
-        scanGui(pg)
-        pg.DescendantAdded:Connect(function(d)
-            if d:IsA("TextButton") or d:IsA("ImageButton") then
-                if not d:GetAttribute("NGPHU_AimHook") then
-                    d:SetAttribute("NGPHU_AimHook", true)
-                    d.MouseButton1Click:Connect(function()
-                        if Config.SilentAimEnabled then
-                            task.defer(function()
-                                local target = findBestTarget360()
-                                if target then aimAtTarget(target) end
-                            end)
-                        end
-                    end)
-                end
+-- 🔥 HOOK TOOL ACTIVATED (cả mobile lẫn PC)
+local function hookToolAim(tool)
+    if not tool:IsA("Tool") then return end
+    if not tool:GetAttribute("NGPHU_AimTool") then
+        tool:SetAttribute("NGPHU_AimTool", true)
+        tool.Activated:Connect(function()
+            if Config.SilentAimEnabled then
+                local target = findBestTarget360()
+                if target then snapAimToTarget(target) end
             end
         end)
+    end
+end
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    task.wait(0.5)
+    for _, c in ipairs(char:GetChildren()) do
+        if c:IsA("Tool") then hookToolAim(c) end
+    end
+    char.ChildAdded:Connect(function(c)
+        if c:IsA("Tool") then hookToolAim(c) end
+    end)
+end)
+
+if LocalPlayer.Character then
+    for _, c in ipairs(LocalPlayer.Character:GetChildren()) do
+        if c:IsA("Tool") then hookToolAim(c) end
+    end
+    LocalPlayer.Character.ChildAdded:Connect(function(c)
+        if c:IsA("Tool") then hookToolAim(c) end
+    end)
+end
+
+-- 🔥 HOOK BUTTON GUI (dùng Activated thay vì chỉ MouseButton1Click)
+local function hookGuiButtons()
+    local function hookOne(d)
+        if (d:IsA("TextButton") or d:IsA("ImageButton")) and not d:GetAttribute("NGPHU_AimHook") then
+            d:SetAttribute("NGPHU_AimHook", true)
+            d.Activated:Connect(function()
+                if Config.SilentAimEnabled then
+                    local target = findBestTarget360()
+                    if target then snapAimToTarget(target) end
+                end
+            end)
+            d.MouseButton1Click:Connect(function()
+                if Config.SilentAimEnabled then
+                    local target = findBestTarget360()
+                    if target then snapAimToTarget(target) end
+                end
+            end)
+        end
+    end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do hookOne(d) end
+        pg.DescendantAdded:Connect(hookOne)
     end
 end
 hookGuiButtons()
@@ -780,21 +807,17 @@ local function hookAllTools()
     if char then
         for _, tool in ipairs(char:GetChildren()) do
             applyNoCooldownToTool(tool)
+            hookToolAim(tool)
         end
         local conn = char.ChildAdded:Connect(function(child)
             if child:IsA("Tool") then
                 applyNoCooldownToTool(child)
+                hookToolAim(child)
             end
         end)
         table.insert(noCooldownConns, conn)
     end
 end
-
-LocalPlayer.CharacterAdded:Connect(function()
-    task.wait(1)
-    hookAllTools()
-    hookGuiButtons()
-end)
 
 task.spawn(function()
     while true do
@@ -823,7 +846,7 @@ end)
 hookAllTools()
 
 -- ========================================================
--- TELEPORT ĐẢO (SEA 1 THEO LIST)
+-- TELEPORT DATA
 -- ========================================================
 local Sea1Islands = {
     ["Pirate Starter Island"] = CFrame.new(979.8, 16.5, 1429.0),
@@ -875,6 +898,7 @@ local function teleportCF(cf)
     local char = LocalPlayer.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     if root then
+        pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
         root.CFrame = cf + Vector3.new(0, 5, 0)
     end
 end
@@ -892,12 +916,13 @@ local function invokeSea(remoteName)
 end
 
 -- ========================================================
--- MENU CHÍNH
+-- GUI MENU CHÍNH
 -- ========================================================
 local MenuGui = Instance.new("ScreenGui")
 MenuGui.Name = "NGPHU_HUB_Menu"
 MenuGui.ResetOnSpawn = false
 MenuGui.IgnoreGuiInset = false
+MenuGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 MenuGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
 local OpenBtn = Instance.new("TextButton")
@@ -915,9 +940,54 @@ local OpenStroke = Instance.new("UIStroke", OpenBtn)
 OpenStroke.Color = Color3.fromRGB(255, 50, 50)
 OpenStroke.Thickness = 2
 
+-- 🔥 NÚT NỔI MOBILE AIM BẮN (LUÔN HIỆN)
+local AimBtn = Instance.new("TextButton")
+AimBtn.Size = UDim2.new(0, 62, 0, 62)
+AimBtn.Position = UDim2.new(0, 80, 0, 160)
+AimBtn.BackgroundColor3 = Color3.fromRGB(255, 90, 0)
+AimBtn.Text = "🎯\nAIM"
+AimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+AimBtn.TextSize = 14
+AimBtn.Font = Enum.Font.GothamBold
+AimBtn.AutoButtonColor = false
+AimBtn.Active = true
+AimBtn.Parent = MenuGui
+Instance.new("UICorner", AimBtn).CornerRadius = UDim.new(1, 0)
+local AimStroke = Instance.new("UIStroke", AimBtn)
+AimStroke.Color = Color3.fromRGB(255, 255, 255)
+AimStroke.Thickness = 2
+
+local function mobileAimAndAttack()
+    local target = findBestTarget360()
+    if target then
+        snapAimToTarget(target)
+        print("[NGPHU HUB 🎯 MOBILE AIM] -> " .. target.Name)
+    end
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        pcall(function() tool:Activate() end)
+    end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    if remotes then
+        local commF = remotes:FindFirstChild("CommF_")
+        if commF then pcall(function() commF:InvokeServer("Attack") end) end
+        local commE = remotes:FindFirstChild("CommE_")
+        if commE then pcall(function() commE:FireServer("Attack") end) end
+    end
+end
+
+AimBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        mobileAimAndAttack()
+    end
+end)
+
+-- Menu chính
 local Menu = Instance.new("Frame")
-Menu.Size = UDim2.new(0, 280, 0, 440)
-Menu.Position = UDim2.new(0, 16, 0, 220)
+Menu.Size = UDim2.new(0, 280, 0, 380)
+Menu.Position = UDim2.new(0, 16, 0, 60)
 Menu.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
 Menu.BorderSizePixel = 0
 Menu.Visible = false
@@ -1012,148 +1082,60 @@ local function addButton(label, color, callback)
     return btn
 end
 
-addToggle("📦 ESP",             Config.ESPEnabled,      function(v) Config.ESPEnabled = v end)
-addToggle("🧊 Box ESP",         Config.BoxEnabled,      function(v) Config.BoxEnabled = v end)
-addToggle("🦴 Skeleton",        Config.SkeletonEnabled, function(v) Config.SkeletonEnabled = v end)
-addToggle("📏 Snapline",        Config.LineEnabled,     function(v) Config.LineEnabled = v end)
-addToggle("🏷️ Level + Đảo",     Config.ShowLevel,       function(v) Config.ShowLevel = v end)
-addToggle("🔢 Lọc theo Level",   Config.LevelFilter,     function(v) Config.LevelFilter = v end)
-addToggle("⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
-addToggle("🎯 Silent Aim (E/Z/X/C/V/F)", Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
-addToggle("🤖 AUTO AIM 360°",   Config.AutoAim360,      function(v) Config.AutoAim360 = v end)
-
-addToggle("⚡ KHÔNG HỒI CHIÊU (VŨ KHÍ + TRÁI)", Config.NoCooldownEnabled, function(v)
-    Config.NoCooldownEnabled = v
-    if v then
-        print("[NGPHU HUB] NoCooldown BẬT")
-        hookAllTools()
-    else
-        clearNoCooldown()
-        print("[NGPHU HUB] NoCooldown TẮT")
-    end
-end)
-
-addButton("⚡ BẮN SILENT AIM (MOBILE)", Color3.fromRGB(255, 140, 0), function()
-    silentAimFire()
-end)
-
-local FOVLabel = Instance.new("TextLabel")
-FOVLabel.Size = UDim2.new(1, -8, 0, 22)
-FOVLabel.BackgroundTransparency = 1
-FOVLabel.Text = "FOV: " .. Config.AimbotFOV .. "°"
-FOVLabel.TextColor3 = Color3.fromRGB(255, 200, 80)
-FOVLabel.TextSize = 12
-FOVLabel.Font = Enum.Font.GothamBold
-FOVLabel.Parent = Scroll
-
-local function updateFOVLabel()
-    FOVLabel.Text = "FOV: " .. Config.AimbotFOV .. "°"
-end
-
-local FOVRow = Instance.new("Frame")
-FOVRow.Size = UDim2.new(1, -8, 0, 32)
-FOVRow.BackgroundTransparency = 1
-FOVRow.Parent = Scroll
-
-local FOVMinus = Instance.new("TextButton")
-FOVMinus.Size = UDim2.new(0.5, -4, 1, 0)
-FOVMinus.Position = UDim2.new(0, 0, 0, 0)
-FOVMinus.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
-FOVMinus.Text = "−30°"
-FOVMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
-FOVMinus.TextSize = 13
-FOVMinus.Font = Enum.Font.GothamBold
-FOVMinus.AutoButtonColor = false
-FOVMinus.Parent = FOVRow
-Instance.new("UICorner", FOVMinus).CornerRadius = UDim.new(0, 8)
-
-local FOVPlus = Instance.new("TextButton")
-FOVPlus.Size = UDim2.new(0.5, -4, 1, 0)
-FOVPlus.Position = UDim2.new(0.5, 4, 0, 0)
-FOVPlus.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-FOVPlus.Text = "+30°"
-FOVPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
-FOVPlus.TextSize = 13
-FOVPlus.Font = Enum.Font.GothamBold
-FOVPlus.AutoButtonColor = false
-FOVPlus.Parent = FOVRow
-Instance.new("UICorner", FOVPlus).CornerRadius = UDim.new(0, 8)
-
-FOVMinus.MouseButton1Click:Connect(function()
-    Config.AimbotFOV = math.clamp(Config.AimbotFOV - 30, 10, 360)
-    updateFOVLabel()
-end)
-FOVPlus.MouseButton1Click:Connect(function()
-    Config.AimbotFOV = math.clamp(Config.AimbotFOV + 30, 10, 360)
-    updateFOVLabel()
-end)
-
--- 🔥 BẤM TELEPORT SẼ MỞ LUÔN DANH SÁCH ĐẢO
-addButton("🏝️ TELEPORT FULL ĐẢO", Color3.fromRGB(70, 120, 200), function()
-    TPMenu.Visible = true
-    buildTPList()
-end)
-
-local HintLbl = Instance.new("TextLabel")
-HintLbl.Size = UDim2.new(1, -8, 0, 66)
-HintLbl.BackgroundTransparency = 1
-HintLbl.Text = "💡 ESP dịch lên 1x chiều cao nhân vật, hiện TẤT CẢ player.\n⚡ Cảm ứng chiêu Mobile tự đi qua Aimbot 360°.\n🏝️ Bấm TELEPORT là hiện luôn danh sách đảo (kéo cuộn)."
-HintLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
-HintLbl.TextSize = 11
-HintLbl.Font = Enum.Font.Gotham
-HintLbl.TextWrapped = true
-HintLbl.TextXAlignment = Enum.TextXAlignment.Left
-HintLbl.Parent = Scroll
-
 -- ========================================================
--- TP SUB-MENU
+-- 🔥 TẠO TPMenu TRƯỚC KHI TẠO NÚT TELEPORT (FIX NIL)
 -- ========================================================
 local TPMenu = Instance.new("Frame")
-TPMenu.Size = UDim2.new(0, 240, 0, 480)
-TPMenu.Position = UDim2.new(0, 306, 0, 220)
+TPMenu.AnchorPoint = Vector2.new(0.5, 0.5)
+TPMenu.Position = UDim2.new(0.5, 0, 0.5, 0) -- LUÔN Ở GIỮA MÀN HÌNH
+TPMenu.Size = UDim2.new(0, 310, 0, 330)
 TPMenu.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
 TPMenu.BorderSizePixel = 0
 TPMenu.Visible = false
 TPMenu.Active = true
+TPMenu.ZIndex = 100
 TPMenu.Parent = MenuGui
 Instance.new("UICorner", TPMenu).CornerRadius = UDim.new(0, 12)
 local TPStroke = Instance.new("UIStroke", TPMenu)
-TPStroke.Color = Color3.fromRGB(70, 120, 200)
-TPStroke.Thickness = 1.5
+TPStroke.Color = Color3.fromRGB(70, 160, 255)
+TPStroke.Thickness = 2
 
 local TPHeader = Instance.new("TextLabel")
 TPHeader.Size = UDim2.new(1, 0, 0, 36)
 TPHeader.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
 TPHeader.BorderSizePixel = 0
-TPHeader.Text = "🏝️ DANH SÁCH ĐẢO (CUỘN)"
-TPHeader.TextColor3 = Color3.fromRGB(70, 160, 255)
+TPHeader.Text = "🏝️ DANH SÁCH ĐẢO (KÉO CUỘN)"
+TPHeader.TextColor3 = Color3.fromRGB(70, 180, 255)
 TPHeader.TextSize = 13
 TPHeader.Font = Enum.Font.GothamBold
+TPHeader.ZIndex = 101
 TPHeader.Parent = TPMenu
 Instance.new("UICorner", TPHeader).CornerRadius = UDim.new(0, 12)
 
 local TPCloseBtn = Instance.new("TextButton")
-TPCloseBtn.Size = UDim2.new(0, 26, 0, 26)
-TPCloseBtn.Position = UDim2.new(1, -32, 0, 5)
-TPCloseBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+TPCloseBtn.Size = UDim2.new(0, 28, 0, 28)
+TPCloseBtn.Position = UDim2.new(1, -32, 0, 4)
+TPCloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 TPCloseBtn.Text = "×"
 TPCloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-TPCloseBtn.TextSize = 16
+TPCloseBtn.TextSize = 18
 TPCloseBtn.Font = Enum.Font.GothamBold
 TPCloseBtn.AutoButtonColor = false
+TPCloseBtn.ZIndex = 102
 TPCloseBtn.Parent = TPMenu
 Instance.new("UICorner", TPCloseBtn).CornerRadius = UDim.new(0, 6)
 
 local TPScroll = Instance.new("ScrollingFrame")
-TPScroll.Size = UDim2.new(1, -8, 1, -44)
-TPScroll.Position = UDim2.new(0, 4, 0, 40)
+TPScroll.Size = UDim2.new(1, -8, 1, -42)
+TPScroll.Position = UDim2.new(0, 4, 0, 38)
 TPScroll.BackgroundTransparency = 1
 TPScroll.BorderSizePixel = 0
-TPScroll.ScrollBarThickness = 4
+TPScroll.ScrollBarThickness = 6
 TPScroll.ScrollBarImageColor3 = Color3.fromRGB(70, 160, 255)
 TPScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 TPScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 TPScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+TPScroll.ZIndex = 101
 TPScroll.Parent = TPMenu
 
 local TPLayout = Instance.new("UIListLayout")
@@ -1168,8 +1150,9 @@ local function addTPItem(text, color, callback)
     btn.Text = text
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
     btn.TextSize = 12
-    btn.Font = Enum.Font.Gotham
+    btn.Font = Enum.Font.GothamBold
     btn.AutoButtonColor = false
+    btn.ZIndex = 102
     btn.Parent = TPScroll
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
     btn.MouseButton1Click:Connect(callback)
@@ -1183,10 +1166,11 @@ local function addSectionLabel(text, color)
     lbl.TextColor3 = color or Color3.fromRGB(255, 200, 80)
     lbl.TextSize = 11
     lbl.Font = Enum.Font.GothamBold
+    lbl.ZIndex = 102
     lbl.Parent = TPScroll
 end
 
-function buildTPList()
+local function buildTPList()
     for _, c in ipairs(TPScroll:GetChildren()) do
         if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
     end
@@ -1252,9 +1236,48 @@ function buildTPList()
 end
 
 TPCloseBtn.MouseButton1Click:Connect(function() TPMenu.Visible = false end)
+buildTPList() -- Build sẵn list
 
 -- ========================================================
--- DRAG
+-- THÊM TOGGLE & BUTTON VÀO MENU CHÍNH
+-- ========================================================
+addToggle("📦 ESP",             Config.ESPEnabled,      function(v) Config.ESPEnabled = v end)
+addToggle("🧊 Box ESP",         Config.BoxEnabled,      function(v) Config.BoxEnabled = v end)
+addToggle("🦴 Skeleton",        Config.SkeletonEnabled, function(v) Config.SkeletonEnabled = v end)
+addToggle("📏 Snapline",        Config.LineEnabled,     function(v) Config.LineEnabled = v end)
+addToggle("🏷️ Level + Đảo",     Config.ShowLevel,       function(v) Config.ShowLevel = v end)
+addToggle("🔢 Lọc theo Level",   Config.LevelFilter,     function(v) Config.LevelFilter = v end)
+addToggle("⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
+addToggle("🎯 Silent Aim (Touch/E/Z/X/C/V/F)", Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
+addToggle("🤖 AUTO AIM 360°",   Config.AutoAim360,      function(v) Config.AutoAim360 = v end)
+addToggle("⚡ KHÔNG HỒI CHIÊU (VŨ KHÍ + TRÁI)", Config.NoCooldownEnabled, function(v)
+    Config.NoCooldownEnabled = v
+    if v then hookAllTools() else clearNoCooldown() end
+end)
+
+addButton("⚡ BẮN SILENT AIM (MOBILE)", Color3.fromRGB(255, 140, 0), function()
+    silentAimFire()
+end)
+
+addButton("🏝️ TELEPORT FULL ĐẢO (MỞ LIST)", Color3.fromRGB(70, 120, 200), function()
+    buildTPList()
+    TPMenu.Visible = true
+    print("[NGPHU HUB] Mở menu Teleport")
+end)
+
+local HintLbl = Instance.new("TextLabel")
+HintLbl.Size = UDim2.new(1, -8, 0, 56)
+HintLbl.BackgroundTransparency = 1
+HintLbl.Text = "💡 Bấm nút 🎯 AIM (hoặc chạm nút chiêu) để tự khóa giữa thân địch.\n🏝️ Bấm TELEPORT để mở danh sách đảo giữa màn hình."
+HintLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
+HintLbl.TextSize = 11
+HintLbl.Font = Enum.Font.Gotham
+HintLbl.TextWrapped = true
+HintLbl.TextXAlignment = Enum.TextXAlignment.Left
+HintLbl.Parent = Scroll
+
+-- ========================================================
+-- DRAG HỆ THỐNG
 -- ========================================================
 local function makeDrag(handle, target)
     local dragging, startPos, startTarget = false, nil, nil
@@ -1283,6 +1306,7 @@ end
 makeDrag(Header, Menu)
 makeDrag(TPHeader, TPMenu)
 
+-- Drag OpenBtn
 local dragBtn, startPosB, startTargetB = false, nil, nil
 OpenBtn.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -1312,11 +1336,32 @@ OpenBtn.MouseButton1Click:Connect(function()
         if not moved then
             Menu.Visible = not Menu.Visible
             if Menu.Visible then
-                Menu.Position = UDim2.new(0, OpenBtn.Position.X.Offset + 65, 0, math.max(16, OpenBtn.Position.Y.Offset - 120))
+                Menu.Position = UDim2.new(0, math.clamp(OpenBtn.Position.X.Offset + 65, 16, Camera.ViewportSize.X - 300), 0, 60)
             end
         end
         openStart = nil
     end
+end)
+
+-- Drag AimBtn
+local aimDrag, aimStartPos, aimStartTarget = false, nil, nil
+AimBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        aimDrag = true; aimStartPos = input.Position; aimStartTarget = AimBtn.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if aimDrag and (input.UserInputType == Enum.UserInputType.MouseMovement
+    or input.UserInputType == Enum.UserInputType.Touch) then
+        local d = input.Position - aimStartPos
+        AimBtn.Position = UDim2.new(aimStartTarget.X.Scale, aimStartTarget.X.Offset + d.X,
+            aimStartTarget.Y.Scale, aimStartTarget.Y.Offset + d.Y)
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then aimDrag = false end
 end)
 
 MinBtn.MouseButton1Click:Connect(function() Menu.Visible = false end)
@@ -1326,15 +1371,8 @@ UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.N then
         Config.NoCooldownEnabled = not Config.NoCooldownEnabled
-        print("[NGPHU HUB] NoCooldown:", Config.NoCooldownEnabled and "BẬT" or "TẮT")
         if Config.NoCooldownEnabled then hookAllTools() else clearNoCooldown() end
     end
 end)
 
--- Build list lần đầu để sẵn sàng
-buildTPList()
-
-print("✅ NGPHU HUB FULL FINAL V2 đã load!")
-print("   - ESP dịch lên 1x chiều cao nhân vật")
-print("   - ESP hiện TẤT CẢ player (bỏ lọc 650-750)")
-print("   - Bấm TELEPORT là hiện luôn danh sách đảo (kéo cuộn)")
+print("✅ NGPHU HUB FIXED: Teleport menu + Mobile Aim + Nút 🎯 AIM đã hoạt động!")
