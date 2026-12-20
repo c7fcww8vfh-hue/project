@@ -1,8 +1,13 @@
 --[[
     ========================================================
-    🛠️ NGPHU HUB V4 - FIX LỖI KHỞI CHẠY (CLEAN BUILD)
+    🛠️ NGPHU HUB V5 - FIXED CHO PROJETO REMASTERIZADO (VNG)
+    ========================================================
+    - Đã sửa lỗi nil TPMenu, bỏ hookmetamethod, ổn định mobile
     ========================================================
 ]]
+
+-- Bọc toàn bộ trong pcall để không bao giờ crash script
+local ok, err = pcall(function()
 
 local Players          = game:GetService("Players")
 local Workspace        = game:GetService("Workspace")
@@ -59,11 +64,14 @@ local Config = {
 -- ========================================================
 -- OVERLAY ESP
 -- ========================================================
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10)
+if not PlayerGui then return end
+
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "NGPHUHUB_Overlay"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = false
-ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+ScreenGui.Parent = PlayerGui
 
 local ESPContainer = Instance.new("Frame")
 ESPContainer.Size = UDim2.new(1, 0, 1, 0)
@@ -196,7 +204,7 @@ local function getLevel(player)
 end
 
 -- ========================================================
--- ESP BOX VÔ HẠN
+-- ESP BOX ∞
 -- ========================================================
 local BODY_PARTS = {
     "Head", "Torso", "UpperTorso", "LowerTorso",
@@ -582,7 +590,7 @@ end)
 Players.PlayerRemoving:Connect(removeESP)
 
 -- ========================================================
--- AIMBOT 360° (KHÔNG DÙNG hookmetamethod)
+-- AIMBOT 360
 -- ========================================================
 local function findBestTarget360()
     local best, bestDist = nil, math.huge
@@ -742,7 +750,7 @@ if LocalPlayer.Character then
 end
 
 -- ========================================================
--- AUTO EQUIP + AUTO ENHANCE
+-- AUTO EQUIP + ENHANCE
 -- ========================================================
 local function invokeCommF(cmd, ...)
     pcall(function()
@@ -754,7 +762,6 @@ end
 
 local function autoEquipAccessories()
     if not Config.AutoEquipAccessories then return end
-    print("[NGPHU HUB] 🔄 Auto Equip Accessories...")
     local accesCmds = {
         "Equip Accessory","EquipAccessory","EquipAura",
         "EquipRace","EquipRaceV4","EquipFruit",
@@ -783,7 +790,6 @@ end
 
 local function autoEnhance()
     if not Config.AutoEnhance then return end
-    print("[NGPHU HUB] ⚡ Auto Enhance...")
     local enhanceCmds = {
         "Enhance","EnhanceWeapon","EnhanceFruit","EnhanceAura",
         "Upgrade","UpgradeWeapon","UpgradeFruit","UpgradeAura",
@@ -800,8 +806,6 @@ task.spawn(function()
     autoEquipAccessories()
     task.wait(1)
     autoEnhance()
-    task.wait(1)
-    print("[NGPHU HUB] ✅ Auto Equip + Enhance hoàn tất")
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()
@@ -964,7 +968,7 @@ local MenuGui = Instance.new("ScreenGui")
 MenuGui.Name = "NGPHU_HUB_Menu"
 MenuGui.ResetOnSpawn = false
 MenuGui.IgnoreGuiInset = false
-MenuGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+MenuGui.Parent = PlayerGui
 
 local OpenBtn = Instance.new("TextButton")
 OpenBtn.Size = UDim2.new(0, 52, 0, 52)
@@ -1044,7 +1048,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -50, 1, 0)
 Title.Position = UDim2.new(0, 14, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "NGPHU HUB V4"
+Title.Text = "NGPHU HUB V5"
 Title.TextColor3 = Color3.fromRGB(255, 80, 80)
 Title.TextSize = 15
 Title.Font = Enum.Font.GothamBold
@@ -1117,7 +1121,7 @@ local function addButton(label, color, callback)
 end
 
 -- ========================================================
--- TP MENU
+-- TP MENU (TẠO TRƯỚC KHI NÚT GỌI)
 -- ========================================================
 local TPMenu = Instance.new("Frame")
 TPMenu.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1273,7 +1277,7 @@ TPCloseBtn.MouseButton1Click:Connect(function() TPMenu.Visible = false end)
 buildTPList()
 
 -- ========================================================
--- TOGGLES
+-- TOGGLES & BUTTONS
 -- ========================================================
 addToggle("📦 ESP",             Config.ESPEnabled,      function(v) Config.ESPEnabled = v end)
 addToggle("🧊 Box ESP (∞)",     Config.BoxEnabled,      function(v) Config.BoxEnabled = v end)
@@ -1403,4 +1407,26 @@ UserInputService.InputBegan:Connect(function(input, gp)
     end
 end)
 
-print("✅ NGPHU HUB V4 đã load thành công!")
+-- In thông báo khi load xong
+print("✅ NGPHU HUB V5 đã load thành công!")
+
+end) -- kết thúc pcall
+
+if not ok then
+    warn("[NGPHU HUB] Lỗi khi load script: " .. tostring(err))
+    -- Hiển thị thông báo lỗi lên màn hình để debug
+    pcall(function()
+        local pg = game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if pg then
+            local sg = Instance.new("ScreenGui", pg)
+            local lbl = Instance.new("TextLabel", sg)
+            lbl.Size = UDim2.new(0, 400, 0, 200)
+            lbl.Position = UDim2.new(0.5, -200, 0.5, -100)
+            lbl.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+            lbl.TextColor3 = Color3.fromRGB(255, 80, 80)
+            lbl.Text = "NGPHU HUB LỖI:\n" .. tostring(err)
+            lbl.TextWrapped = true
+            lbl.TextSize = 14
+        end
+    end)
+end
