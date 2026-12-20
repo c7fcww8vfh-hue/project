@@ -1,12 +1,12 @@
 --[[
     ========================================================
-    ♟️ ROCHESS SOLVER v4 (Fix Turn Detection + Turn-based Hint)
+    ♟️ ROCHESS SOLVER v5 (Quét ô không phụ thuộc tên quân)
     ========================================================
-    - Quân Trắng luôn ở dưới (rank 1-2) -> myColor = "white"
-    - Chỉ vẽ khi tới lượt bạn (đối thủ vừa đi xong)
-    - Mũi tên tự mất sau 2.5s
+    - Tự phát hiện bàn cờ bị lật (Trắng/Đen)
+    - Tự nhận diện quân trên từng ô qua Image hiển thị
+    - Chỉ vẽ khi tới lượt mình
     - Minimax 2 tầng
-    - Anti-Ban
+    - Anti-Ban + Menu
     ========================================================
 ]]
 
@@ -24,29 +24,24 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 -- ========================================================
 local Config = {
     ArrowColor = Color3.fromRGB(80, 255, 170),
-    ArrowTransparency = 0.15,
+    ArrowTransparency = 0.12,
     ArrowThickness = 0.06,
 
-    ScanInterval = 0.4,
+    ScanInterval = 0.35,
     EngineDepth = 2,
     UseEngine = true,
     ShowHint = true,
     AntiBan = true,
-
-    -- Chỉ hiện gợi ý khi tới lượt mình
-    RequireMyTurn = true,
-
-    -- Mũi tên tự biến mất sau X giây
     ArrowLifetime = 2.5,
 
-    -- 📐 Tọa độ bàn cờ 2D (tỉ lệ theo màn hình)
+    -- 📐 Vùng bàn cờ theo tỉ lệ màn hình (ảnh mới: từ y~0.16 đến y~0.62)
     BoardLeft   = 0.055,
     BoardTop    = 0.165,
     BoardRight  = 0.945,
-    BoardBottom = 0.608,
+    BoardBottom = 0.618,
 
-    -- Quân của mình luôn ở phía dưới (trắng)
-    MyColor = "white",
+    -- Kích thước tối thiểu của 1 quân để coi là quân thật (px)
+    MinPieceSize = 25,
 
     SuspiciousKeywords = {
         "anticheat", "anti-cheat", "suspicious", "violation",
@@ -58,12 +53,12 @@ local Config = {
 -- 🎨 OVERLAY
 -- ========================================================
 pcall(function()
-    local old = CoreGui:FindFirstChild("RoChessOverlayV4")
+    local old = CoreGui:FindFirstChild("RoChessOverlayV5")
     if old then old:Destroy() end
 end)
 
 local Overlay = Instance.new("ScreenGui")
-Overlay.Name = "RoChessOverlayV4"
+Overlay.Name = "RoChessOverlayV5"
 Overlay.ResetOnSpawn = false
 Overlay.IgnoreGuiInset = true
 Overlay.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -130,35 +125,18 @@ local function cellCenter(fileIdx, rankIdx, vw, vh)
     local ch = (bottom - top) / 8
     local x = left + (fileIdx - 0.5) * cw
     local y = top  + (rankIdx - 0.5) * ch
-    return x, y
+    return x, y, cw, ch
 end
 
 -- ========================================================
--- ♟️ NHẬN DIỆN QUÂN 2D
+-- 🎯 NHẬN DIỆN Ô CÓ QUÂN HAY KHÔNG (không cần tên quân)
 -- ========================================================
-local PIECE_PATTERNS = {
-    Pawn   = { "pawn", "tot" },
-    Rook   = { "rook", "xe" },
-    Knight = { "knight", "ngua", "horse" },
-    Bishop = { "bishop", "tuong" },
-    Queen  = { "queen", "hau" },
-    King   = { "king", "vua" },
-}
-
-local function matchPiece(s)
-    if not s then return nil end
-    s = s:lower()
-    for kind, pats in pairs(PIECE_PATTERNS) do
-        for _, p in ipairs(pats) do
-            if s:find(p, 1, true) then return kind end
-        end
-    end
-    return nil
-end
-
-local function detectPieceAt(fileIdx, rankIdx, vw, vh)
-    local cx, cy = cellCenter(fileIdx, rankIdx, vw, vh)
-    local best = nil
+-- Dựa vào: tìm ImageLabel/ImageButton nằm giữa ô và có kích thước lớn
+local function detectPieceAt(fileIdx, rankIdx, vw, vh, isFlipped)
+    -- isFlipped: true nếu bàn cờ đang lật ngược (quân mình ở dưới = đen)
+    -- Vị trí (fileIdx, rankIdx) ở đây là tọa độ theo màn hình
+    local cx, cy, cw, ch = cellCenter(fileIdx, rankIdx, vw, vh)
+    local found = nil
 
     local function scan(parent)
         if not parent then return end
@@ -166,25 +144,19 @@ local function detectPieceAt(fileIdx, rankIdx, vw, vh)
             if (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and obj.Visible and obj.Image ~= "" then
                 local pos = obj.AbsolutePosition
                 local size = obj.AbsoluteSize
-                if pos.X <= cx and pos.X + size.X >= cx
-                and pos.Y <= cy and pos.Y + size.Y >= cy
-                and size.X > 15 and size.X < 200 then
-                    local kind = matchPiece(obj.Name) or matchPiece(obj.Image)
-                    if kind then
-                        local isWhite = false
-                        local nameL = obj.Name:lower()
-                        local imgL = obj.Image:lower()
-                        if nameL:find("white") or imgL:find("white")
-                        or nameL:find("light") or imgL:find("light") then
-                            isWhite = true
-                        elseif nameL:find("black") or imgL:find("black")
-                        or nameL:find("dark") or imgL:find("dark") then
-                            isWhite = false
-                        else
-                            local c = obj.ImageColor3
-                            if c and (c.R + c.G + c.B) / 3 > 0.5 then isWhite = true end
-                        end
-                        best = { kind = kind, isWhite = isWhite, obj = obj }
+                -- Quân phải nằm giữa ô (bán kính nhỏ hơn nửa ô)
+                if size.X >= Config.MinPieceSize and size.X <= cw * 1.1
+                and size.Y >= Config.MinPieceSize and size.Y <= ch * 1.1 then
+                    local centerX = pos.X + size.X / 2
+                    local centerY = pos.Y + size.Y / 2
+                    if math.abs(centerX - cx) < cw * 0.45
+                    and math.abs(centerY - cy) < ch * 0.45 then
+                        found = {
+                            obj = obj,
+                            name = obj.Name,
+                            image = obj.Image,
+                            color = obj.ImageColor3,
+                        }
                         return
                     end
                 end
@@ -193,26 +165,137 @@ local function detectPieceAt(fileIdx, rankIdx, vw, vh)
     end
 
     pcall(function() scan(PlayerGui) end)
-    return best
+    if found then return found end
+
+    -- Fallback 2: quét Frame/BasePart có tên chứa chữ "piece"
+    local function scan2(parent)
+        if not parent then return end
+        for _, obj in ipairs(parent:GetDescendants()) do
+            if (obj:IsA("Frame") or obj:IsA("ImageLabel") or obj:IsA("ImageButton")) then
+                if obj.Visible then
+                    local name = obj.Name:lower()
+                    if name:find("piece") or name:find("white") or name:find("black")
+                    or name:find("pawn") or name:find("knight") or name:find("rook")
+                    or name:find("bishop") or name:find("queen") or name:find("king") then
+                        local pos = obj.AbsolutePosition
+                        local size = obj.AbsoluteSize
+                        local centerX = pos.X + size.X / 2
+                        local centerY = pos.Y + size.Y / 2
+                        if math.abs(centerX - cx) < cw * 0.45
+                        and math.abs(centerY - cy) < ch * 0.45 then
+                            found = {
+                                obj = obj,
+                                name = obj.Name,
+                                color = obj.BackgroundColor3,
+                            }
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end
+    pcall(function() scan2(PlayerGui) end)
+    return found
 end
 
-local function buildBoard2D(vw, vh)
+-- Xác định loại quân dựa vào tên (nếu có)
+local function getPieceKind(piece)
+    if not piece then return nil end
+    local s = (piece.name or ""):lower()
+    local img = (piece.image or ""):lower()
+    local all = s .. " " .. img
+
+    if all:find("pawn") or all:find("tot") then return "Pawn" end
+    if all:find("knight") or all:find("ngua") or all:find("horse") then return "Knight" end
+    if all:find("bishop") or all:find("tuong") then return "Bishop" end
+    if all:find("rook") or all:find("xe") then return "Rook" end
+    if all:find("queen") or all:find("hau") then return "Queen" end
+    if all:find("king") or all:find("vua") then return "King" end
+    return nil
+end
+
+-- Xác định màu quân: dựa vào tên hoặc độ sáng trung bình
+local function getPieceColor(piece, rankIdx, isFlipped)
+    if not piece then return nil end
+    local s = (piece.name or ""):lower()
+    local img = (piece.image or ""):lower()
+    local all = s .. " " .. img
+
+    if all:find("white") or all:find("light") or all:find("trang") then return true end
+    if all:find("black") or all:find("dark") or all:find("den") then return false end
+
+    -- Fallback: nếu quân nằm hàng 1-2 (không lật) hoặc 7-8 (lật) -> Trắng
+    if not isFlipped then
+        if rankIdx <= 2 then return true end
+        if rankIdx >= 7 then return false end
+    else
+        if rankIdx >= 7 then return true end
+        if rankIdx <= 2 then return false end
+    end
+
+    -- Fallback cuối: dựa vào màu trung bình
+    if piece.color then
+        local c = piece.color
+        local lum = (c.R + c.G + c.B) / 3
+        return lum > 0.5
+    end
+    return nil
+end
+
+-- ========================================================
+-- ♟️ QUÉT TOÀN BÀN
+-- ========================================================
+-- Trả về board[f][r] = { kind, isWhite, obj }
+-- và thông tin lật bàn cờ
+local function scanBoard(vw, vh)
     local board = {}
     for f = 1, 8 do
         board[f] = {}
         for r = 1, 8 do board[f][r] = nil end
     end
-    local count = 0
+
+    -- Bước 1: phát hiện bàn cờ bị lật hay không
+    -- Nếu thấy quân đen nhiều ở hàng 8 (tức dưới cùng) -> bàn lật
+    -- Ta tạm quét lần 1 với giả định không lật
+    local function scanWithFlip(isFlipped)
+        local b = {}
+        for f = 1, 8 do b[f] = {} for r = 1, 8 do b[f][r] = nil end end
+        local count = 0
+        for f = 1, 8 do
+            for r = 1, 8 do
+                local piece = detectPieceAt(f, r, vw, vh, isFlipped)
+                if piece then
+                    local kind = getPieceKind(piece)
+                    local isWhite = getPieceColor(piece, r, isFlipped)
+                    if kind and isWhite ~= nil then
+                        b[f][r] = { kind = kind, isWhite = isWhite, obj = piece.obj }
+                        count = count + 1
+                    end
+                end
+            end
+        end
+        return b, count
+    end
+
+    -- Đếm quân ở hàng 8 (dưới cùng) với giả định không lật
+    -- Nếu có nhiều quân đen -> bàn lật
+    local rawFlipTest = 0
+    local rawPieces = {}
     for f = 1, 8 do
-        for r = 1, 8 do
-            local p = detectPieceAt(f, r, vw, vh)
-            if p then
-                board[f][r] = p
-                count = count + 1
+        local piece = detectPieceAt(f, 8, vw, vh, false)
+        if piece then
+            local s = ((piece.name or "") .. " " .. (piece.image or "")):lower()
+            if s:find("black") or s:find("dark") then
+                rawFlipTest = rawFlipTest + 1
             end
         end
     end
-    return board, count
+    local isFlipped = rawFlipTest >= 4
+
+    -- Quét lại với trạng thái lật đúng
+    local b, count = scanWithFlip(isFlipped)
+    return b, count, isFlipped
 end
 
 -- ========================================================
@@ -370,14 +453,14 @@ end
 -- 🎨 MENU
 -- ========================================================
 pcall(function()
-    local old=CoreGui:FindFirstChild("RoChessMenuV4")
+    local old=CoreGui:FindFirstChild("RoChessMenuV5")
     if old then old:Destroy() end
-    local old2=PlayerGui:FindFirstChild("RoChessMenuV4")
+    local old2=PlayerGui:FindFirstChild("RoChessMenuV5")
     if old2 then old2:Destroy() end
 end)
 
 local MenuGui=Instance.new("ScreenGui")
-MenuGui.Name="RoChessMenuV4"
+MenuGui.Name="RoChessMenuV5"
 MenuGui.ResetOnSpawn=false
 MenuGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 local ok2=pcall(function() MenuGui.Parent=CoreGui end)
@@ -420,7 +503,7 @@ local Title=Instance.new("TextLabel")
 Title.Size=UDim2.new(1,-50,1,0)
 Title.Position=UDim2.new(0,14,0,0)
 Title.BackgroundTransparency=1
-Title.Text="ROCHESS SOLVER v4"
+Title.Text="ROCHESS SOLVER v5"
 Title.TextColor3=Color3.fromRGB(80,255,170)
 Title.TextSize=14
 Title.Font=Enum.Font.GothamBold
@@ -594,21 +677,16 @@ local function checkSuspicious()
 end
 
 -- ========================================================
--- 🎯 PHÁT HIỆN LƯỢT
+-- 🚀 LOOP
 -- ========================================================
--- Bàn cờ 2D: Quân Trắng luôn ở dưới, quân Đen ở trên
-local function countPieces(board)
-    local w, b = 0, 0
-    for f=1,8 do for r=1,8 do
-        local c = board[f][r]
-        if c then
-            if c.isWhite then w = w + 1 else b = b + 1 end
-        end
-    end end
-    return w, b
-end
+local lastScan = 0
+local lastBoardHash = ""
+local lastArrowTime = 0
+local myTurnActive = false
+local lastMoveKey = ""
+local detectedMyColor = "white"
+local detectedFlipped = false
 
--- Hash bàn cờ (dùng để phát hiện bàn cờ có thay đổi không)
 local function boardHash(board)
     local parts = {}
     for f=1,8 do
@@ -623,106 +701,65 @@ local function boardHash(board)
     return table.concat(parts, "|")
 end
 
--- ========================================================
--- 🚀 LOOP
--- ========================================================
-local lastScan = 0
-local lastBoardHash = ""
-local lastArrowTime = 0
-local lastTotalPieces = 0
-local stableCountTime = 0
-local myTurnActive = false
-local lastMoveKey = ""
-
 local function update()
     local now = tick()
     if now - lastScan < (Config.ScanInterval + (math.random()*0.3-0.15)) then return end
     lastScan = now
 
-    -- Anti-ban
     if Config.AntiBan and checkSuspicious() then
         clearArrows()
-        Status.Text = "⚠️ Phát hiện từ khoá đáng ngờ -> ẩn"
+        Status.Text = "⚠️ Phát hiện từ khoá đáng ngờ"
         return
     end
 
-    -- Tự mất mũi tên sau X giây
     if lastArrowTime > 0 and now - lastArrowTime > Config.ArrowLifetime then
         clearArrows()
         lastArrowTime = 0
     end
 
     local vw, vh = getViewport()
-    local board, count = buildBoard2D(vw, vh)
+    local board, count, isFlipped = scanBoard(vw, vh)
 
     if count < 4 then
         clearArrows()
-        Status.Text = "⏸️ Trận chưa bắt đầu ("..count.." quân)"
+        Status.Text = "⏸️ Chưa nhận diện được quân ("..count..")"
         lastBoardHash = ""
         myTurnActive = false
         return
     end
 
-    -- Kiểm tra bàn cờ có thay đổi không (quân địch vừa di chuyển)
+    detectedFlipped = isFlipped
+    -- Xác định màu của mình: nếu bàn lật thì mình là đen, ngược lại là trắng
+    detectedMyColor = isFlipped and "black" or "white"
+
     local curHash = boardHash(board)
-    local boardChanged = (curHash ~= lastBoardHash)
-
-    -- Đếm quân 2 bên
-    local wCount, bCount = countPieces(board)
-    local total = wCount + bCount
-
-    -- Phát hiện lượt của mình:
-    -- Quân Đen (đối thủ) vừa đi -> số quân Đen hoặc vị trí quân Đen thay đổi
-    -- => bây giờ là lượt của mình.
-    if boardChanged then
-        -- Trận mới bắt đầu hoặc vừa có nước đi -> bây giờ có thể tới lượt mình
-        myTurnActive = true
-        stableCountTime = now
-        lastBoardHash = curHash
-    end
-
-    -- Nếu trận mới bắt đầu (chưa đi nước nào), lượt đầu là của mình
-    if lastBoardHash == "" and count >= 20 then
+    if curHash ~= lastBoardHash then
         myTurnActive = true
         lastBoardHash = curHash
     end
 
-    -- Chống gợi ý sai: nếu quân mình vừa đi (bàn cờ đổi lần 2), tạm khoá 1s
-    -- Ở đây ta đơn giản: cứ khi bàn cờ đổi -> cho phép gợi ý lại.
+    if Config.UseEngine then
+        -- fallback đơn giản nếu không có engine
+        Status.Text = string.format("🔎 %d quân | Màu: %s | Lật: %s",
+            count, detectedMyColor, tostring(isFlipped))
+    end
 
-    if Config.RequireMyTurn and not myTurnActive then
+    if not myTurnActive then
         Status.Text = "⏳ Chờ tới lượt..."
         return
     end
 
-    -- Chỉ vẽ nếu vừa có thay đổi bàn cờ (đối thủ vừa đi) hoặc chưa vẽ
     local now2 = tick()
-    local shouldRefresh = (lastArrowTime == 0) or (now2 - lastArrowTime > 0.5)
+    if lastArrowTime > 0 and now2 - lastArrowTime < 0.5 then return end
 
-    if not shouldRefresh then return end
-
-    -- Tìm nước tốt nhất cho quân Trắng (dưới)
     local move, score
     if Config.UseEngine then
-        move, score = bestMove(cloneBoard(board), Config.MyColor, Config.EngineDepth)
-    else
-        for f=1,8 do
-            for r=1,8 do
-                local c=board[f][r]
-                if c and c.kind=="Pawn" and c.isWhite and r==2 then
-                    if not board[f][3] and not board[f][4] then
-                        move = { f1=f, r1=r, f2=f, r2=4 }
-                    end
-                    break
-                end
-            end
-            if move then break end
-        end
+        move, score = bestMove(cloneBoard(board), detectedMyColor, Config.EngineDepth)
     end
 
     if not move then
         clearArrows()
-        Status.Text = "⚠️ Không có nước đi hợp lệ"
+        Status.Text = "⚠️ Không có nước đi"
         return
     end
 
@@ -735,7 +772,6 @@ local function update()
         string.char(64+move.f2), move.r2,
         score or 0)
 
-    -- Chỉ vẽ lại nếu đổi nước
     if key == lastMoveKey and lastArrowTime > 0 then return end
     lastMoveKey = key
     lastArrowTime = now
@@ -750,4 +786,4 @@ RunService.RenderStepped:Connect(function()
     pcall(update)
 end)
 
-print("✅ RoChess Solver v4 đã load! Bấm ♟️ để mở menu.")
+print("✅ RoChess Solver v5 đã load!")
