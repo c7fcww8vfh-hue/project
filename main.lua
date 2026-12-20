@@ -1,12 +1,12 @@
 --[[
     ========================================================
-    ♟️ ROCHESS AUTO-SOLVER v2 (Menu + Engine + Anti-Ban)
+    ♟️ ROCHESS SOLVER v3 (2D Board - Vẽ mũi tên đúng)
     ========================================================
-    - Menu GUI (kéo thả, mobile)
-    - Quét quân cờ -> bàn cờ 8x8 -> sinh nước đi hợp lệ
-    - Engine minimax 2 tầng, ưu tiên chiếu bí / ăn quân
-    - Vẽ mũi tên nước đi tốt nhất (chỉ quân của bạn)
-    - Anti-Ban: ẩn khi có dấu hiệu kiểm tra, jitter, auto-clear
+    - Đọc bàn cờ 2D từ PlayerGui (không phụ thuộc Workspace)
+    - Tự nhận diện 64 ô, quân Trắng/Đen
+    - Minimax 2 tầng, ưu tiên chiếu bí / ăn quân
+    - Vẽ mũi tên từ ô nguồn -> ô đích
+    - Anti-Ban + Menu
     ========================================================
 ]]
 
@@ -15,857 +15,660 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 local Workspace = game:GetService("Workspace")
-local GuiService = game:GetService("GuiService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ========================================================
--- ⚙️ CẤU HÌNH
+-- ⚙️ CONFIG
 -- ========================================================
 local Config = {
-    -- Hiển thị
     ArrowColor = Color3.fromRGB(80, 255, 170),
-    ArrowTransparency = 0.30,
-    ArrowThickness = 0.045,
+    ArrowTransparency = 0.15,
+    ArrowThickness = 0.06,
 
-    -- Quét
-    ScanInterval = 0.5,
-
-    -- Engine
-    EngineDepth = 2,             -- minimax 2 tầng (đủ nhanh cho Lua Roblox)
-    UseEngine = true,            -- true: AI minimax, false: gợi ý khai cuộc đơn giản
-
-    -- Tự động đi cờ
-    AutoPlay = false,
-    AutoPlayKeyDelay = 0.15,     -- delay khi nhấn phím (giây)
-
-    -- Anti-Ban
+    ScanInterval = 0.4,
+    EngineDepth = 2,
+    UseEngine = true,
+    ShowHint = true,
     AntiBan = true,
-    Debug = false,
+
+    -- 📐 TỌA ĐỘ TỈ LỆ BÀN CỜ ĐO TỪ ẢNH (màn hình ~2400x1080)
+    -- Góc trên-trái ô a8, góc dưới-phải ô h1
+    BoardLeft   = 0.055,
+    BoardTop    = 0.165,
+    BoardRight  = 0.945,
+    BoardBottom = 0.608,
 
     SuspiciousKeywords = {
         "anticheat", "anti-cheat", "report", "suspicious",
         "violation", "ban", "kick", "cheat", "detect",
-        "flagged", "moderator", "quản trị",
+        "flagged", "moderator", "quản trị", "báo cáo",
     },
 }
 
 -- ========================================================
--- 🎨 OVERLAY (vẽ mũi tên)
+-- 🎨 OVERLAY
 -- ========================================================
 pcall(function()
-    local old = CoreGui:FindFirstChild("RoChessOverlay")
+    local old = CoreGui:FindFirstChild("RoChessOverlayV3")
     if old then old:Destroy() end
 end)
 
-local OverlayGui = Instance.new("ScreenGui")
-OverlayGui.Name = "RoChessOverlay"
-OverlayGui.ResetOnSpawn = false
-OverlayGui.IgnoreGuiInset = true
-OverlayGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-OverlayGui.Enabled = false
-
-local parentOk = pcall(function() OverlayGui.Parent = CoreGui end)
-if not parentOk or not OverlayGui.Parent then
-    pcall(function() OverlayGui.Parent = PlayerGui end)
-end
+local Overlay = Instance.new("ScreenGui")
+Overlay.Name = "RoChessOverlayV3"
+Overlay.ResetOnSpawn = false
+Overlay.IgnoreGuiInset = true
+Overlay.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+local ok = pcall(function() Overlay.Parent = CoreGui end)
+if not ok or not Overlay.Parent then pcall(function() Overlay.Parent = PlayerGui end) end
 
 local ArrowContainer = Instance.new("Frame")
-ArrowContainer.Name = "AC"
 ArrowContainer.Size = UDim2.new(1, 0, 1, 0)
 ArrowContainer.BackgroundTransparency = 1
-ArrowContainer.Parent = OverlayGui
+ArrowContainer.Parent = Overlay
 
--- ========================================================
--- 🧰 UTILITIES
--- ========================================================
-local function log(txt)
-    if Config.Debug then print("[RCH] " .. tostring(txt)) end
+local function clearArrows()
+    for _, c in ipairs(ArrowContainer:GetChildren()) do
+        if c:IsA("Frame") then c:Destroy() end
+    end
 end
 
-local function getScreenSize()
-    local vp = Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize
-    if vp then return vp.X, vp.Y end
-    return 1920, 1080
-end
+local function createArrow(from2D, to2D)
+    local dir = to2D - from2D
+    local len = dir.Magnitude
+    if len < 6 then return end
+    local angle = math.deg(math.atan2(dir.Y, dir.X))
+    local thickness = math.max(6, len * Config.ArrowThickness)
 
-local function worldToScreen(worldPos)
-    local cam = Workspace.CurrentCamera
-    if not cam then return nil end
-    local screenPos, onScreen = cam:WorldToViewportPoint(worldPos)
-    if not onScreen then return nil end
-    return Vector2.new(screenPos.X, screenPos.Y)
-end
+    local body = Instance.new("Frame")
+    body.AnchorPoint = Vector2.new(0, 0.5)
+    body.Size = UDim2.new(0, len, 0, thickness)
+    body.Position = UDim2.new(0, from2D.X, 0, from2D.Y)
+    body.BackgroundColor3 = Config.ArrowColor
+    body.BackgroundTransparency = Config.ArrowTransparency
+    body.BorderSizePixel = 0
+    body.Rotation = angle
+    body.ZIndex = 20
+    body.Parent = ArrowContainer
 
-local function createArrow(fromPos, toPos)
-    local dir = (toPos - fromPos)
-    local length = dir.Magnitude
-    if length < 4 then return nil end
-    local angle = math.atan2(dir.Y, dir.X)
-
-    local thickness = math.max(4, length * Config.ArrowThickness)
-    local arrow = Instance.new("Frame")
-    arrow.Name = "A"
-    arrow.AnchorPoint = Vector2.new(0, 0.5)
-    arrow.Size = UDim2.new(0, length, 0, thickness)
-    arrow.Position = UDim2.new(0, fromPos.X, 0, fromPos.Y)
-    arrow.BackgroundColor3 = Config.ArrowColor
-    arrow.BackgroundTransparency = Config.ArrowTransparency
-    arrow.BorderSizePixel = 0
-    arrow.Rotation = math.deg(angle)
-    arrow.ZIndex = 10
-    arrow.Parent = ArrowContainer
-
-    local headSize = thickness * 3
+    local headSize = thickness * 2.6
     local head = Instance.new("Frame")
-    head.Name = "H"
     head.AnchorPoint = Vector2.new(0, 0.5)
     head.Size = UDim2.new(0, headSize, 0, headSize)
-    head.Position = UDim2.new(1, -headSize * 0.3, 0.5, 0)
+    head.Position = UDim2.new(1, -headSize * 0.4, 0.5, 0)
     head.BackgroundColor3 = Config.ArrowColor
     head.BackgroundTransparency = Config.ArrowTransparency
     head.BorderSizePixel = 0
     head.Rotation = 45
-    head.ZIndex = 10
-    head.Parent = arrow
-    return arrow
-end
-
-local function clearArrows()
-    for _, child in ipairs(ArrowContainer:GetChildren()) do
-        if child:IsA("Frame") then child:Destroy() end
-    end
+    head.ZIndex = 20
+    head.Parent = body
 end
 
 -- ========================================================
--- ♟️ NHẬN DIỆN QUÂN CỜ
+-- 🧰 LẤY KÍCH THƯỚC MÀN HÌNH
 -- ========================================================
-local PieceNames = {
-    "Pawn", "Rook", "Knight", "Bishop", "Queen", "King",
-    "pawn", "rook", "knight", "bishop", "queen", "king",
-}
-local PIECE_VALUE = {
-    Pawn = 1, Knight = 3, Bishop = 3, Rook = 5, Queen = 9, King = 1000,
+local function getViewport()
+    local cam = Workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(2400, 1080)
+    return vp.X, vp.Y
+end
+
+local function cellCenter(fileIdx, rankIdx, vw, vh)
+    local left   = Config.BoardLeft   * vw
+    local top    = Config.BoardTop    * vh
+    local right  = Config.BoardRight  * vw
+    local bottom = Config.BoardBottom * vh
+    local cw = (right - left) / 8
+    local ch = (bottom - top) / 8
+    local x = left + (fileIdx - 0.5) * cw
+    local y = top  + (rankIdx - 0.5) * ch
+    return x, y
+end
+
+-- ========================================================
+-- ♟️ NHẬN DIỆN QUÂN TRÊN BÀN CỜ 2D
+-- ========================================================
+-- Quét tất cả ImageLabel/ImageButton trong PlayerGui nằm trong vùng bàn cờ
+-- và phân loại quân theo ImageId / tên / màu.
+local PIECE_PATTERNS = {
+    Pawn   = { "pawn", "tot", "p" },
+    Rook   = { "rook", "xe", "r" },
+    Knight = { "knight", "ngua", "n", "horse" },
+    Bishop = { "bishop", "tuong", "b" },
+    Queen  = { "queen", "hau", "q" },
+    King   = { "king", "vua", "k" },
 }
 
-local function normalizeName(n)
-    n = n:lower()
-    for k in pairs(PIECE_VALUE) do
-        if n:find(k:lower()) then return k end
+local function matchPiece(s)
+    if not s then return nil end
+    s = s:lower()
+    for kind, pats in pairs(PIECE_PATTERNS) do
+        for _, p in ipairs(pats) do
+            if s:find(p, 1, true) then return kind end
+        end
     end
     return nil
 end
 
-local function isPiece(obj)
-    return normalizeName(obj.Name) ~= nil
-end
+local function detectPieceAt(fileIdx, rankIdx, vw, vh)
+    local cx, cy = cellCenter(fileIdx, rankIdx, vw, vh)
+    local best = nil
 
-local function detectPieces()
-    local pieces = {}
-    local function scan(root)
-        if not root then return end
-        for _, obj in ipairs(root:GetDescendants()) do
-            if (obj:IsA("BasePart") or obj:IsA("Model")) and isPiece(obj) then
-                local pos = obj:IsA("Model") and obj:GetPivot().Position or obj.Position
-                local kind = normalizeName(obj.Name)
-                local isWhite = obj.Name:lower():find("white") ~= nil
-                table.insert(pieces, {
-                    obj = obj, name = obj.Name, kind = kind,
-                    pos = pos, isWhite = isWhite,
-                })
+    local function scan(parent)
+        if not parent then return end
+        for _, obj in ipairs(parent:GetDescendants()) do
+            if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+                if obj.Visible and obj.Image ~= "" then
+                    local pos = obj.AbsolutePosition
+                    local size = obj.AbsoluteSize
+                    if pos.X <= cx and pos.X + size.X >= cx
+                    and pos.Y <= cy and pos.Y + size.Y >= cy
+                    and size.X > 15 and size.X < 200 then
+                        local kind = matchPiece(obj.Name) or matchPiece(obj.Image)
+                        if kind then
+                            local isWhite = false
+                            -- Xác định màu: tên/Image thường chứa "white"/"black" hoặc dùng màu ảnh
+                            local nameL = obj.Name:lower()
+                            local imgL  = obj.Image:lower()
+                            if nameL:find("white") or imgL:find("white")
+                            or nameL:find("light") or imgL:find("light") then
+                                isWhite = true
+                            elseif nameL:find("black") or imgL:find("black")
+                            or nameL:find("dark") or imgL:find("dark") then
+                                isWhite = false
+                            else
+                                -- Fallback: dựa vào màu viền/text
+                                local c = obj.ImageColor3
+                                if c and (c.R + c.G + c.B) / 3 > 0.5 then isWhite = true end
+                            end
+                            best = { kind = kind, isWhite = isWhite, obj = obj }
+                            return
+                        end
+                    end
+                end
             end
         end
     end
-    pcall(function() scan(Workspace) end)
-    return pieces
+
+    pcall(function() scan(PlayerGui) end)
+    return best
 end
 
-local function getMyColor()
-    local ok, val = pcall(function()
-        local rs = game:GetService("ReplicatedStorage")
-        for _, obj in ipairs(rs:GetDescendants()) do
-            if obj:IsA("StringValue") and obj.Name:lower():find("color") then
-                local v = obj.Value:lower()
-                if v:find("black") then return "black" end
-                if v:find("white") then return "white" end
-            end
-        end
-        return nil
-    end)
-    return ok and val or "white"
-end
-
--- ========================================================
--- 🎯 CHUYỂN TỌA ĐỘ THẾ GIỚI → BÀN CỜ 8x8
--- ========================================================
--- RoChess sắp xếp quân cờ trên lưới đều nhau, trục X (file a-h), trục Z (rank 1-8).
--- Ta cần xác định vị trí góc (gốc) và khoảng cách giữa các quân.
-local function buildBoard(pieces)
-    if #pieces < 4 then return nil end
-
-    -- Sắp xếp theo X và Z để tìm min/max
-    local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
-    for _, p in ipairs(pieces) do
-        if p.pos.X < minX then minX = p.pos.X end
-        if p.pos.X > maxX then maxX = p.pos.X end
-        if p.pos.Z < minZ then minZ = p.pos.Z end
-        if p.pos.Z > maxZ then maxZ = p.pos.Z end
-    end
-
-    local dx = (maxX - minX) / 7
-    local dz = (maxZ - minZ) / 7
-    if dx <= 0 or dz <= 0 then return nil end
-
-    -- Tạo bảng 8x8: board[file][rank] = {kind, isWhite, pos}
+local function buildBoard2D(vw, vh)
     local board = {}
     for f = 1, 8 do
         board[f] = {}
         for r = 1, 8 do board[f][r] = nil end
     end
-    for _, p in ipairs(pieces) do
-        local f = math.floor((p.pos.X - minX) / dx + 0.5) + 1
-        local r = math.floor((p.pos.Z - minZ) / dz + 0.5) + 1
-        if f >= 1 and f <= 8 and r >= 1 and r <= 8 then
-            board[f][r] = {
-                kind = p.kind, isWhite = p.isWhite, pos = p.pos, obj = p.obj,
-            }
+    local count = 0
+    for f = 1, 8 do
+        for r = 1, 8 do
+            local p = detectPieceAt(f, r, vw, vh)
+            if p then
+                board[f][r] = p
+                count = count + 1
+            end
         end
     end
-
-    return {
-        board = board,
-        originX = minX, originZ = minZ,
-        dx = dx, dz = dz,
-        worldPos = function(f, r)
-            return Vector3.new(minX + (f - 1) * dx, 0, minZ + (r - 1) * dz)
-        end,
-    }
+    return board, count
 end
 
 -- ========================================================
--- ♜ SINH NƯỚC ĐI HỢP LỆ (đơn giản hoá, chưa xử lý hết nhập thành/en passant)
+-- 🧠 ENGINE (minimax 2 tầng, đơn giản)
 -- ========================================================
+local VALUE = { Pawn=1, Knight=3, Bishop=3, Rook=5, Queen=9, King=1000 }
+
 local function cloneBoard(b)
     local nb = {}
-    for f = 1, 8 do
-        nb[f] = {}
-        for r = 1, 8 do
-            local c = b[f][r]
-            if c then nb[f][r] = { kind = c.kind, isWhite = c.isWhite } end
+    for f=1,8 do
+        nb[f]={}
+        for r=1,8 do
+            local c=b[f][r]
+            if c then nb[f][r]={ kind=c.kind, isWhite=c.isWhite } end
         end
     end
     return nb
 end
 
-local function inBounds(f, r) return f >= 1 and f <= 8 and r >= 1 and r <= 8 end
+local function inB(f,r) return f>=1 and f<=8 and r>=1 and r<=8 end
 
-local function generateMoves(board, myColor)
-    local moves = {}
-    local isMine = function(c) return c and ((myColor == "white" and c.isWhite) or (myColor == "black" and not c.isWhite)) end
-    local isEnemy = function(c) return c and ((myColor == "white" and not c.isWhite) or (myColor == "black" and c.isWhite)) end
-    local dir = (myColor == "white") and 1 or -1  -- trắng đi từ rank 1 -> 8
-
-    local function addMove(f1, r1, f2, r2)
-        if not inBounds(f2, r2) then return end
-        local target = board[f2][r2]
-        if isMine(target) then return end
-        table.insert(moves, { f1 = f1, r1 = r1, f2 = f2, r2 = r2, capture = target })
+local function generateMoves(b, color)
+    local moves={}
+    local function mine(c) return c and ((color=="white" and c.isWhite) or (color=="black" and not c.isWhite)) end
+    local function enemy(c) return c and not mine(c) end
+    local dir = color=="white" and 1 or -1
+    local function add(f1,r1,f2,r2)
+        if not inB(f2,r2) then return end
+        local t=b[f2][r2]
+        if mine(t) then return end
+        table.insert(moves,{f1=f1,r1=r1,f2=f2,r2=r2,capture=t})
     end
-
-    for f = 1, 8 do
-        for r = 1, 8 do
-            local c = board[f][r]
-            if c and isMine(c) then
-                if c.kind == "Pawn" then
-                    local f1 = f + 0
-                    local r1 = r + dir
-                    if inBounds(f1, r1) and not board[f1][r1] then
-                        addMove(f, r, f1, r1)
-                        -- 2 ô từ vị trí xuất phát
-                        local startRank = (myColor == "white") and 2 or 7
-                        if r == startRank then
-                            local r2 = r + dir * 2
-                            if inBounds(f1, r2) and not board[f1][r2] then
-                                addMove(f, r, f1, r2)
-                            end
-                        end
-                    end
-                    -- Ăn chéo
-                    for _, df in ipairs({ -1, 1 }) do
-                        local cf, cr = f + df, r + dir
-                        if inBounds(cf, cr) and isEnemy(board[cf][cr]) then
-                            addMove(f, r, cf, cr)
-                        end
-                    end
-                elseif c.kind == "Knight" then
-                    local offs = {
-                        {1,2},{2,1},{-1,2},{-2,1},{1,-2},{2,-1},{-1,-2},{-2,-1},
-                    }
-                    for _, o in ipairs(offs) do addMove(f, r, f + o[1], r + o[2]) end
-                elseif c.kind == "Bishop" or c.kind == "Queen" then
-                    local dirs = {{1,1},{1,-1},{-1,1},{-1,-1}}
-                    for _, d in ipairs(dirs) do
-                        local nf, nr = f + d[1], r + d[2]
-                        while inBounds(nf, nr) do
-                            if board[nf][nr] then
-                                if isEnemy(board[nf][nr]) then addMove(f, r, nf, nr) end
-                                break
-                            end
-                            addMove(f, r, nf, nr)
-                            nf = nf + d[1]; nr = nr + d[2]
-                        end
+    for f=1,8 do for r=1,8 do
+        local c=b[f][r]
+        if c and mine(c) then
+            if c.kind=="Pawn" then
+                if inB(f,r+dir) and not b[f][r+dir] then
+                    add(f,r,f,r+dir)
+                    local sRank = color=="white" and 2 or 7
+                    if r==sRank and inB(f,r+dir*2) and not b[f][r+dir*2] then
+                        add(f,r,f,r+dir*2)
                     end
                 end
-                if c.kind == "Rook" or c.kind == "Queen" then
-                    local dirs = {{1,0},{-1,0},{0,1},{0,-1}}
-                    for _, d in ipairs(dirs) do
-                        local nf, nr = f + d[1], r + d[2]
-                        while inBounds(nf, nr) do
-                            if board[nf][nr] then
-                                if isEnemy(board[nf][nr]) then addMove(f, r, nf, nr) end
-                                break
-                            end
-                            addMove(f, r, nf, nr)
-                            nf = nf + d[1]; nr = nr + d[2]
-                        end
+                for _,df in ipairs({-1,1}) do
+                    if inB(f+df,r+dir) and enemy(b[f+df][r+dir]) then
+                        add(f,r,f+df,r+dir)
                     end
                 end
-                if c.kind == "King" then
-                    local offs = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}}
-                    for _, o in ipairs(offs) do addMove(f, r, f + o[1], r + o[2]) end
+            elseif c.kind=="Knight" then
+                for _,o in ipairs({{1,2},{2,1},{-1,2},{-2,1},{1,-2},{2,-1},{-1,-2},{-2,-1}}) do
+                    add(f,r,f+o[1],r+o[2])
+                end
+            elseif c.kind=="Bishop" or c.kind=="Queen" then
+                for _,d in ipairs({{1,1},{1,-1},{-1,1},{-1,-1}}) do
+                    local nf,nr=f+d[1],r+d[2]
+                    while inB(nf,nr) do
+                        if b[nf][nr] then
+                            if enemy(b[nf][nr]) then add(f,r,nf,nr) end
+                            break
+                        end
+                        add(f,r,nf,nr)
+                        nf=nf+d[1]; nr=nr+d[2]
+                    end
+                end
+            end
+            if c.kind=="Rook" or c.kind=="Queen" then
+                for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
+                    local nf,nr=f+d[1],r+d[2]
+                    while inB(nf,nr) do
+                        if b[nf][nr] then
+                            if enemy(b[nf][nr]) then add(f,r,nf,nr) end
+                            break
+                        end
+                        add(f,r,nf,nr)
+                        nf=nf+d[1]; nr=nr+d[2]
+                    end
+                end
+            end
+            if c.kind=="King" then
+                for _,o in ipairs({{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}}) do
+                    add(f,r,f+o[1],r+o[2])
                 end
             end
         end
-    end
+    end end
     return moves
 end
 
--- Kiểm tra đối thủ có vua không (đơn giản: nếu vua bị ăn => chiếu bí/ thắng)
-local function hasKing(board, color)
-    for f = 1, 8 do
-        for r = 1, 8 do
-            local c = board[f][r]
-            if c and c.kind == "King" then
-                if (color == "white" and c.isWhite) or (color == "black" and not c.isWhite) then
-                    return true
-                end
+local function evaluate(b, myColor)
+    local s=0
+    for f=1,8 do for r=1,8 do
+        local c=b[f][r]
+        if c then
+            local v=VALUE[c.kind] or 0
+            local center=(f>=3 and f<=6 and r>=3 and r<=6) and 0.2 or 0
+            if (myColor=="white" and c.isWhite) or (myColor=="black" and not c.isWhite) then
+                s=s+v+center
+            else
+                s=s-v-center
             end
         end
-    end
-    return false
+    end end
+    return s
 end
 
--- ========================================================
--- 🧠 ĐÁNH GIÁ + MINIMAX 2 TẦNG
--- ========================================================
-local function evaluate(board, myColor)
-    local score = 0
-    for f = 1, 8 do
-        for r = 1, 8 do
-            local c = board[f][r]
-            if c then
-                local v = PIECE_VALUE[c.kind] or 0
-                -- Trung tâm bonus
-                local centerBonus = 0
-                if f >= 3 and f <= 6 and r >= 3 and r <= 6 then centerBonus = 0.2 end
-                if (myColor == "white" and c.isWhite) or (myColor == "black" and not c.isWhite) then
-                    score = score + v + centerBonus
-                else
-                    score = score - v - centerBonus
-                end
-            end
-        end
-    end
-    return score
+local function applyMove(b,m)
+    local moved=b[m.f1][m.r1]
+    local cap=b[m.f2][m.r2]
+    b[m.f2][m.r2]=moved
+    b[m.f1][m.r1]=nil
+    return moved,cap
+end
+local function undoMove(b,m,moved,cap)
+    b[m.f1][m.r1]=moved
+    b[m.f2][m.r2]=cap
 end
 
-local function applyMove(board, m)
-    local moved = board[m.f1][m.r1]
-    local captured = board[m.f2][m.r2]
-    board[m.f2][m.r2] = moved
-    board[m.f1][m.r1] = nil
-    return moved, captured
-end
-
-local function undoMove(board, m, moved, captured)
-    board[m.f1][m.r1] = moved
-    board[m.f2][m.r2] = captured
-end
-
-local function minimax(board, depth, myColor, isMax)
-    if depth == 0 then return evaluate(board, myColor) end
-    local colorToMove = isMax and myColor or (myColor == "white" and "black" or "white")
-    local moves = generateMoves(board, colorToMove)
-    if #moves == 0 then
-        return isMax and -99999 or 99999
-    end
+local function minimax(b, depth, myColor, isMax)
+    if depth==0 then return evaluate(b,myColor) end
+    local colorToMove = isMax and myColor or (myColor=="white" and "black" or "white")
+    local moves = generateMoves(b, colorToMove)
+    if #moves==0 then return isMax and -99999 or 99999 end
     local best = isMax and -math.huge or math.huge
-    for _, m in ipairs(moves) do
-        local moved, captured = applyMove(board, m)
-        -- Nếu ăn được vua -> điểm cực cao
+    for _,m in ipairs(moves) do
+        local moved,cap = applyMove(b,m)
         local val
-        if captured and captured.kind == "King" then
+        if cap and cap.kind=="King" then
             val = isMax and 99999 or -99999
         else
-            val = minimax(board, depth - 1, myColor, not isMax)
+            val = minimax(b, depth-1, myColor, not isMax)
         end
-        undoMove(board, m, moved, captured)
-        if isMax then
-            if val > best then best = val end
-        else
-            if val < best then best = val end
-        end
+        undoMove(b,m,moved,cap)
+        if isMax then best=math.max(best,val) else best=math.min(best,val) end
     end
     return best
 end
 
-local function getBestMove(board, myColor)
-    local moves = generateMoves(board, myColor)
-    if #moves == 0 then return nil end
-
-    local bestMove, bestScore = nil, -math.huge
-    for _, m in ipairs(moves) do
-        local moved, captured = applyMove(board, m)
+local function bestMove(b, myColor, depth)
+    local moves = generateMoves(b,myColor)
+    if #moves==0 then return nil,0 end
+    local best,bestScore=nil,-math.huge
+    for _,m in ipairs(moves) do
+        local moved,cap=applyMove(b,m)
         local val
-        if captured and captured.kind == "King" then
-            val = 99999
-        else
-            val = minimax(board, Config.EngineDepth - 1, myColor, false)
-        end
-        undoMove(board, m, moved, captured)
-        -- Tiebreaker: ưu tiên ăn quân
-        if captured then val = val + PIECE_VALUE[captured.kind] * 0.1 end
-        if val > bestScore then bestScore = val; bestMove = m end
+        if cap and cap.kind=="King" then val=99999
+        else val=minimax(b, depth-1, myColor, false) end
+        undoMove(b,m,moved,cap)
+        if cap then val=val+VALUE[cap.kind]*0.1 end
+        if val>bestScore then bestScore=val; best=m end
     end
-    return bestMove, bestScore
+    return best,bestScore
 end
+
+-- ========================================================
+-- 🎨 MENU
+-- ========================================================
+pcall(function()
+    local old=CoreGui:FindFirstChild("RoChessMenuV3")
+    if old then old:Destroy() end
+    local old2=PlayerGui:FindFirstChild("RoChessMenuV3")
+    if old2 then old2:Destroy() end
+end)
+
+local MenuGui=Instance.new("ScreenGui")
+MenuGui.Name="RoChessMenuV3"
+MenuGui.ResetOnSpawn=false
+MenuGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+local ok2=pcall(function() MenuGui.Parent=CoreGui end)
+if not ok2 or not MenuGui.Parent then pcall(function() MenuGui.Parent=PlayerGui end) end
+
+local OpenBtn=Instance.new("TextButton")
+OpenBtn.Size=UDim2.new(0,52,0,52)
+OpenBtn.Position=UDim2.new(0,16,0,160)
+OpenBtn.BackgroundColor3=Color3.fromRGB(20,20,25)
+OpenBtn.Text="♟️"
+OpenBtn.TextColor3=Color3.fromRGB(80,255,170)
+OpenBtn.TextSize=26
+OpenBtn.Font=Enum.Font.GothamBold
+OpenBtn.AutoButtonColor=false
+OpenBtn.Parent=MenuGui
+Instance.new("UICorner",OpenBtn).CornerRadius=UDim.new(1,0)
+local OS=Instance.new("UIStroke",OpenBtn)
+OS.Color=Color3.fromRGB(80,255,170); OS.Thickness=2
+
+local Menu=Instance.new("Frame")
+Menu.Size=UDim2.new(0,280,0,340)
+Menu.Position=UDim2.new(0,16,0,220)
+Menu.BackgroundColor3=Color3.fromRGB(15,15,18)
+Menu.BorderSizePixel=0
+Menu.Visible=false
+Menu.Active=true
+Menu.Parent=MenuGui
+Instance.new("UICorner",Menu).CornerRadius=UDim.new(0,12)
+local MS=Instance.new("UIStroke",Menu)
+MS.Color=Color3.fromRGB(80,255,170); MS.Thickness=1.5; MS.Transparency=0.3
+
+local Header=Instance.new("Frame")
+Header.Size=UDim2.new(1,0,0,42)
+Header.BackgroundColor3=Color3.fromRGB(22,22,28)
+Header.BorderSizePixel=0
+Header.Parent=Menu
+Instance.new("UICorner",Header).CornerRadius=UDim.new(0,12)
+
+local Title=Instance.new("TextLabel")
+Title.Size=UDim2.new(1,-50,1,0)
+Title.Position=UDim2.new(0,14,0,0)
+Title.BackgroundTransparency=1
+Title.Text="ROCHESS SOLVER v3"
+Title.TextColor3=Color3.fromRGB(80,255,170)
+Title.TextSize=14
+Title.Font=Enum.Font.GothamBold
+Title.TextXAlignment=Enum.TextXAlignment.Left
+Title.Parent=Header
+
+local MinBtn=Instance.new("TextButton")
+MinBtn.Size=UDim2.new(0,28,0,28)
+MinBtn.Position=UDim2.new(1,-34,0,7)
+MinBtn.BackgroundColor3=Color3.fromRGB(45,45,55)
+MinBtn.Text="—"
+MinBtn.TextColor3=Color3.fromRGB(255,255,255)
+MinBtn.TextSize=16
+MinBtn.Font=Enum.Font.GothamBold
+MinBtn.AutoButtonColor=false
+MinBtn.Parent=Header
+Instance.new("UICorner",MinBtn).CornerRadius=UDim.new(0,6)
+
+local HintToggle=Instance.new("TextButton")
+HintToggle.Size=UDim2.new(1,-24,0,40)
+HintToggle.Position=UDim2.new(0,12,0,52)
+HintToggle.BackgroundColor3=Color3.fromRGB(0,170,100)
+HintToggle.Text="🎯 HIỆN GỢI Ý: BẬT"
+HintToggle.TextColor3=Color3.fromRGB(255,255,255)
+HintToggle.TextSize=13
+HintToggle.Font=Enum.Font.GothamBold
+HintToggle.AutoButtonColor=false
+HintToggle.Parent=Menu
+Instance.new("UICorner",HintToggle).CornerRadius=UDim.new(0,8)
+
+local EngineToggle=Instance.new("TextButton")
+EngineToggle.Size=UDim2.new(1,-24,0,34)
+EngineToggle.Position=UDim2.new(0,12,0,100)
+EngineToggle.BackgroundColor3=Color3.fromRGB(0,170,100)
+EngineToggle.Text="🧠 ENGINE: MINIMAX"
+EngineToggle.TextColor3=Color3.fromRGB(255,255,255)
+EngineToggle.TextSize=12
+EngineToggle.Font=Enum.Font.GothamBold
+EngineToggle.AutoButtonColor=false
+EngineToggle.Parent=Menu
+Instance.new("UICorner",EngineToggle).CornerRadius=UDim.new(0,8)
+
+local AntiBanToggle=Instance.new("TextButton")
+AntiBanToggle.Size=UDim2.new(1,-24,0,34)
+AntiBanToggle.Position=UDim2.new(0,12,0,142)
+AntiBanToggle.BackgroundColor3=Color3.fromRGB(0,170,100)
+AntiBanToggle.Text="🛡️ ANTI-BAN: BẬT"
+AntiBanToggle.TextColor3=Color3.fromRGB(255,255,255)
+AntiBanToggle.TextSize=12
+AntiBanToggle.Font=Enum.Font.GothamBold
+AntiBanToggle.AutoButtonColor=false
+AntiBanToggle.Parent=Menu
+Instance.new("UICorner",AntiBanToggle).CornerRadius=UDim.new(0,8)
+
+local Status=Instance.new("TextLabel")
+Status.Size=UDim2.new(1,-24,0,80)
+Status.Position=UDim2.new(0,12,0,184)
+Status.BackgroundTransparency=1
+Status.Text="Chờ quét bàn cờ..."
+Status.TextColor3=Color3.fromRGB(180,180,200)
+Status.TextSize=11
+Status.Font=Enum.Font.Gotham
+Status.TextXAlignment=Enum.TextXAlignment.Left
+Status.TextWrapped=true
+Status.Parent=Menu
+
+-- Kéo thả & click
+local function setupButton(btn,onClick)
+    local startPos,startAbs,moved=nil,nil,false
+    btn.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            startPos=input.Position; startAbs=btn.Position; moved=false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not startPos then return end
+        if input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch then
+            local d=input.Position-startPos
+            if math.abs(d.X)>8 or math.abs(d.Y)>8 then moved=true end
+            btn.Position=UDim2.new(startAbs.X.Scale,startAbs.X.Offset+d.X,startAbs.Y.Scale,startAbs.Y.Offset+d.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if not startPos then return end
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            local abs=btn.AbsolutePosition; local sz=btn.AbsoluteSize
+            local inBtn=input.Position.X>=abs.X and input.Position.X<=abs.X+sz.X and input.Position.Y>=abs.Y and input.Position.Y<=abs.Y+sz.Y
+            if not moved and inBtn and onClick then onClick() end
+            startPos,startAbs,moved=nil,nil,false
+        end
+    end)
+end
+
+setupButton(OpenBtn,function()
+    Menu.Visible=not Menu.Visible
+    if Menu.Visible then
+        Menu.Position=UDim2.new(0,OpenBtn.Position.X.Offset+65,0,OpenBtn.Position.Y.Offset)
+    end
+end)
+
+-- Kéo header
+do
+    local dragging,startPos,startTargetPos=false,nil,nil
+    Header.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            dragging=true; startPos=input.Position; startTargetPos=Menu.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+            local d=input.Position-startPos
+            Menu.Position=UDim2.new(startTargetPos.X.Scale,startTargetPos.X.Offset+d.X,startTargetPos.Y.Scale,startTargetPos.Y.Offset+d.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
+    end)
+end
+
+MinBtn.MouseButton1Click:Connect(function() Menu.Visible=false end)
+
+HintToggle.MouseButton1Click:Connect(function()
+    Config.ShowHint=not Config.ShowHint
+    if Config.ShowHint then
+        HintToggle.Text="🎯 HIỆN GỢI Ý: BẬT"; HintToggle.BackgroundColor3=Color3.fromRGB(0,170,100)
+    else
+        HintToggle.Text="🎯 HIỆN GỢI Ý: TẮT"; HintToggle.BackgroundColor3=Color3.fromRGB(60,60,70)
+        clearArrows()
+    end
+end)
+
+EngineToggle.MouseButton1Click:Connect(function()
+    Config.UseEngine=not Config.UseEngine
+    if Config.UseEngine then
+        EngineToggle.Text="🧠 ENGINE: MINIMAX"; EngineToggle.BackgroundColor3=Color3.fromRGB(0,170,100)
+    else
+        EngineToggle.Text="🧠 ENGINE: KHAI CUỘC"; EngineToggle.BackgroundColor3=Color3.fromRGB(60,60,70)
+    end
+end)
+
+AntiBanToggle.MouseButton1Click:Connect(function()
+    Config.AntiBan=not Config.AntiBan
+    if Config.AntiBan then
+        AntiBanToggle.Text="🛡️ ANTI-BAN: BẬT"; AntiBanToggle.BackgroundColor3=Color3.fromRGB(0,170,100)
+    else
+        AntiBanToggle.Text="🛡️ ANTI-BAN: TẮT"; AntiBanToggle.BackgroundColor3=Color3.fromRGB(60,60,70)
+    end
+end)
 
 -- ========================================================
 -- 🛡️ ANTI-BAN
 -- ========================================================
-local function checkSuspiciousUI()
-    local found = false
-    local kws = Config.SuspiciousKeywords
+local function checkSuspicious()
+    local found=false
+    local kws=Config.SuspiciousKeywords
     local function scan(parent)
         if not parent or found then return end
-        for _, obj in ipairs(parent:GetDescendants()) do
+        for _,obj in ipairs(parent:GetDescendants()) do
             if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-                local t = obj.Text
-                if t and #t > 0 then
-                    local lower = t:lower()
-                    for _, kw in ipairs(kws) do
-                        if lower:find(kw, 1, true) then found = true; return end
+                local t=obj.Text
+                if t and #t>0 then
+                    local l=t:lower()
+                    for _,kw in ipairs(kws) do
+                        if l:find(kw,1,true) then found=true; return end
                     end
                 end
             end
         end
     end
     pcall(function() scan(PlayerGui) end)
-    pcall(function() scan(CoreGui) end)
     return found
 end
 
 -- ========================================================
--- 🎨 MENU UI (Redz-style, mobile)
+-- 🚀 LOOP
 -- ========================================================
-pcall(function()
-    local old = CoreGui:FindFirstChild("RoChessMenu")
-    if old then old:Destroy() end
-    local old2 = PlayerGui:FindFirstChild("RoChessMenu")
-    if old2 then old2:Destroy() end
-end)
+local lastScan=0
+local lastMoveKey=""
 
-local MenuGui = Instance.new("ScreenGui")
-MenuGui.Name = "RoChessMenu"
-MenuGui.ResetOnSpawn = false
-MenuGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-local menuParentOk = pcall(function() MenuGui.Parent = CoreGui end)
-if not menuParentOk or not MenuGui.Parent then
-    pcall(function() MenuGui.Parent = PlayerGui end)
-end
+local function update()
+    local now=tick()
+    if now-lastScan < (Config.ScanInterval + (math.random()*0.3-0.15)) then return end
+    lastScan=now
 
--- Nút mở menu ♟️
-local OpenBtn = Instance.new("TextButton")
-OpenBtn.Size = UDim2.new(0, 52, 0, 52)
-OpenBtn.Position = UDim2.new(0, 16, 0, 160)
-OpenBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
-OpenBtn.Text = "♟️"
-OpenBtn.TextColor3 = Color3.fromRGB(80, 255, 170)
-OpenBtn.TextSize = 26
-OpenBtn.Font = Enum.Font.GothamBold
-OpenBtn.AutoButtonColor = false
-OpenBtn.Parent = MenuGui
-Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(1, 0)
-local OpenStroke = Instance.new("UIStroke", OpenBtn)
-OpenStroke.Color = Color3.fromRGB(80, 255, 170)
-OpenStroke.Thickness = 2
-
--- Menu chính
-local Menu = Instance.new("Frame")
-Menu.Size = UDim2.new(0, 280, 0, 360)
-Menu.Position = UDim2.new(0, 16, 0, 220)
-Menu.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
-Menu.BorderSizePixel = 0
-Menu.Visible = false
-Menu.Active = true
-Menu.Parent = MenuGui
-Instance.new("UICorner", Menu).CornerRadius = UDim.new(0, 12)
-local MenuStroke = Instance.new("UIStroke", Menu)
-MenuStroke.Color = Color3.fromRGB(80, 255, 170)
-MenuStroke.Thickness = 1.5
-MenuStroke.Transparency = 0.3
-
-local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 42)
-Header.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
-Header.BorderSizePixel = 0
-Header.Parent = Menu
-Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
-
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -50, 1, 0)
-Title.Position = UDim2.new(0, 14, 0, 0)
-Title.BackgroundTransparency = 1
-Title.Text = "ROCHESS SOLVER"
-Title.TextColor3 = Color3.fromRGB(80, 255, 170)
-Title.TextSize = 14
-Title.Font = Enum.Font.GothamBold
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = Header
-
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.new(0, 28, 0, 28)
-MinBtn.Position = UDim2.new(1, -34, 0, 7)
-MinBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-MinBtn.Text = "—"
-MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-MinBtn.TextSize = 16
-MinBtn.Font = Enum.Font.GothamBold
-MinBtn.AutoButtonColor = false
-MinBtn.Parent = Header
-Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
-
--- Toggle Show Hint
-local HintToggle = Instance.new("TextButton")
-HintToggle.Size = UDim2.new(1, -24, 0, 40)
-HintToggle.Position = UDim2.new(0, 12, 0, 52)
-HintToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-HintToggle.Text = "🎯 HIỆN GỢI Ý: BẬT"
-HintToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
-HintToggle.TextSize = 13
-HintToggle.Font = Enum.Font.GothamBold
-HintToggle.AutoButtonColor = false
-HintToggle.Parent = Menu
-Instance.new("UICorner", HintToggle).CornerRadius = UDim.new(0, 8)
-
--- Toggle Auto Play
-local AutoPlayToggle = Instance.new("TextButton")
-AutoPlayToggle.Size = UDim2.new(1, -24, 0, 40)
-AutoPlayToggle.Position = UDim2.new(0, 12, 0, 100)
-AutoPlayToggle.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-AutoPlayToggle.Text = "⚡ TỰ ĐỘNG ĐI: TẮT"
-AutoPlayToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
-AutoPlayToggle.TextSize = 13
-AutoPlayToggle.Font = Enum.Font.GothamBold
-AutoPlayToggle.AutoButtonColor = false
-AutoPlayToggle.Parent = Menu
-Instance.new("UICorner", AutoPlayToggle).CornerRadius = UDim.new(0, 8)
-
--- Toggle Anti-Ban
-local AntiBanToggle = Instance.new("TextButton")
-AntiBanToggle.Size = UDim2.new(1, -24, 0, 34)
-AntiBanToggle.Position = UDim2.new(0, 12, 0, 148)
-AntiBanToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-AntiBanToggle.Text = "🛡️ ANTI-BAN: BẬT"
-AntiBanToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
-AntiBanToggle.TextSize = 12
-AntiBanToggle.Font = Enum.Font.GothamBold
-AntiBanToggle.AutoButtonColor = false
-AntiBanToggle.Parent = Menu
-Instance.new("UICorner", AntiBanToggle).CornerRadius = UDim.new(0, 8)
-
--- Toggle Engine (minimax vs simple)
-local EngineToggle = Instance.new("TextButton")
-EngineToggle.Size = UDim2.new(1, -24, 0, 34)
-EngineToggle.Position = UDim2.new(0, 12, 0, 190)
-EngineToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-EngineToggle.Text = "🧠 ENGINE: MINIMAX"
-EngineToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
-EngineToggle.TextSize = 12
-EngineToggle.Font = Enum.Font.GothamBold
-EngineToggle.AutoButtonColor = false
-EngineToggle.Parent = Menu
-Instance.new("UICorner", EngineToggle).CornerRadius = UDim.new(0, 8)
-
--- Status
-local Status = Instance.new("TextLabel")
-Status.Size = UDim2.new(1, -24, 0, 60)
-Status.Position = UDim2.new(0, 12, 0, 232)
-Status.BackgroundTransparency = 1
-Status.Text = "Chờ quét bàn cờ..."
-Status.TextColor3 = Color3.fromRGB(180, 180, 200)
-Status.TextSize = 11
-Status.Font = Enum.Font.Gotham
-Status.TextXAlignment = Enum.TextXAlignment.Left
-Status.TextWrapped = true
-Status.Parent = Menu
-
-local Hint = Instance.new("TextLabel")
-Hint.Size = UDim2.new(1, -24, 0, 60)
-Hint.Position = UDim2.new(0, 12, 0, 295)
-Hint.BackgroundTransparency = 1
-Hint.Text = "💡 Kéo Header để di chuyển menu.\nBấm ♟️ để mở/ẩn.\nChỉ dùng cho học tập/offline."
-Hint.TextColor3 = Color3.fromRGB(130, 130, 150)
-Hint.TextSize = 11
-Hint.Font = Enum.Font.Gotham
-Hint.TextWrapped = true
-Hint.TextXAlignment = Enum.TextXAlignment.Left
-Hint.TextYAlignment = Enum.TextYAlignment.Top
-Hint.Parent = Menu
-
--- ========================================================
--- 🖐️ KÉO THẢ & CLICK
--- ========================================================
-local function setupButton(btn, onClick)
-    local startPos, startAbs, moved = nil, nil, false
-    btn.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            startPos = input.Position; startAbs = btn.Position; moved = false
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if not startPos then return end
-        if input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch then
-            local delta = input.Position - startPos
-            if math.abs(delta.X) > 8 or math.abs(delta.Y) > 8 then moved = true end
-            btn.Position = UDim2.new(
-                startAbs.X.Scale, startAbs.X.Offset + delta.X,
-                startAbs.Y.Scale, startAbs.Y.Offset + delta.Y
-            )
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if not startPos then return end
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            local absPos = btn.AbsolutePosition
-            local absSize = btn.AbsoluteSize
-            local inBtn = input.Position.X >= absPos.X and input.Position.X <= absPos.X + absSize.X
-                      and input.Position.Y >= absPos.Y and input.Position.Y <= absPos.Y + absSize.Y
-            if not moved and inBtn and onClick then onClick() end
-            startPos, startAbs, moved = nil, nil, false
-        end
-    end)
-end
-
-local function setupDragOnly(handle, target)
-    local dragging, startPos, startTargetPos = false, nil, nil
-    handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true; startPos = input.Position; startTargetPos = target.Position
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - startPos
-            target.Position = UDim2.new(
-                startTargetPos.X.Scale, startTargetPos.X.Offset + delta.X,
-                startTargetPos.Y.Scale, startTargetPos.Y.Offset + delta.Y
-            )
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
-    end)
-end
-
-setupButton(OpenBtn, function()
-    Menu.Visible = not Menu.Visible
-    if Menu.Visible then
-        Menu.Position = UDim2.new(0, OpenBtn.Position.X.Offset + 65, 0, OpenBtn.Position.Y.Offset)
-    end
-end)
-setupDragOnly(Header, Menu)
-MinBtn.MouseButton1Click:Connect(function() Menu.Visible = false end)
-
--- ========================================================
--- 🔘 TOGGLE LOGIC
--- ========================================================
-local showHint = true
-
-HintToggle.MouseButton1Click:Connect(function()
-    showHint = not showHint
-    if showHint then
-        HintToggle.Text = "🎯 HIỆN GỢI Ý: BẬT"
-        HintToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-    else
-        HintToggle.Text = "🎯 HIỆN GỢI Ý: TẮT"
-        HintToggle.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+    if Config.AntiBan and checkSuspicious() then
         clearArrows()
-        OverlayGui.Enabled = false
-    end
-end)
-
-AutoPlayToggle.MouseButton1Click:Connect(function()
-    Config.AutoPlay = not Config.AutoPlay
-    if Config.AutoPlay then
-        AutoPlayToggle.Text = "⚡ TỰ ĐỘNG ĐI: BẬT"
-        AutoPlayToggle.BackgroundColor3 = Color3.fromRGB(255, 140, 0)
-    else
-        AutoPlayToggle.Text = "⚡ TỰ ĐỘNG ĐI: TẮT"
-        AutoPlayToggle.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-    end
-end)
-
-AntiBanToggle.MouseButton1Click:Connect(function()
-    Config.AntiBan = not Config.AntiBan
-    if Config.AntiBan then
-        AntiBanToggle.Text = "🛡️ ANTI-BAN: BẬT"
-        AntiBanToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-    else
-        AntiBanToggle.Text = "🛡️ ANTI-BAN: TẮT"
-        AntiBanToggle.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-    end
-end)
-
-EngineToggle.MouseButton1Click:Connect(function()
-    Config.UseEngine = not Config.UseEngine
-    if Config.UseEngine then
-        EngineToggle.Text = "🧠 ENGINE: MINIMAX"
-        EngineToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
-    else
-        EngineToggle.Text = "🧠 ENGINE: KHAI CUỘC"
-        EngineToggle.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-    end
-end)
-
--- ========================================================
--- 🚀 VÒNG LẶP CHÍNH
--- ========================================================
-local lastDrawTime = 0
-local lastMoveKey = ""
-local lastStateKey = ""
-
-local function updateLoop()
-    local now = tick()
-    local jitter = Config.ScanInterval + (math.random() * 0.3 - 0.15)
-    if now - lastDrawTime < jitter then return end
-    lastDrawTime = now
-
-    -- Anti-Ban
-    if Config.AntiBan then
-        if checkSuspiciousUI() then
-            clearArrows()
-            OverlayGui.Enabled = false
-            Status.Text = "⚠️ Phát hiện từ khoá đáng ngờ -> ẩn"
-            return
-        end
-        if not UserInputService.WindowFocused then
-            clearArrows()
-            OverlayGui.Enabled = false
-            return
-        end
-    end
-
-    -- 1. Quét quân
-    local pieces = detectPieces()
-
-    -- 2. Nhận diện bàn cờ
-    local boardData = buildBoard(pieces)
-    if not boardData then
-        clearArrows()
-        OverlayGui.Enabled = false
-        Status.Text = "🔍 Chưa thấy bàn cờ..."
-        lastMoveKey = ""
+        Status.Text="⚠️ Phát hiện từ khoá đáng ngờ -> ẩn"
         return
     end
 
-    -- 3. Trạng thái trận
-    if #pieces < 4 then
-        Status.Text = "⏸️ Trận chưa bắt đầu..."
+    local vw,vh = getViewport()
+
+    -- Xác định màu quân của mình: dựa vào tên nhân vật / thuộc tính
+    -- Trong ảnh: người chơi ở dưới -> quân Trắng
+    local myColor="white"
+
+    -- Quét toàn bộ bàn
+    local board,count = buildBoard2D(vw,vh)
+    if count<4 then
         clearArrows()
-        OverlayGui.Enabled = false
+        Status.Text="⏸️ Trận chưa bắt đầu (chỉ "..count.." quân)"
         return
     end
 
-    -- 4. Lấy màu
-    local myColor = getMyColor()
-
-    -- 5. Lấy nước đi tốt nhất
-    local bestMove, score
+    -- Tìm nước tốt nhất
+    local move,score
     if Config.UseEngine then
-        bestMove, score = getBestMove(cloneBoard(boardData.board), myColor)
+        move,score = bestMove(cloneBoard(board), myColor, Config.EngineDepth)
     else
-        -- Fallback khai cuộc
-        for f = 1, 8 do
-            for r = 1, 8 do
-                local c = boardData.board[f][r]
-                if c and c.kind == "Pawn" and ((myColor == "white" and c.isWhite) or (myColor == "black" and not c.isWhite)) then
-                    local dir = (myColor == "white") and 1 or -1
-                    bestMove = { f1 = f, r1 = r, f2 = f, r2 = r + dir * 2 }
+        -- Fallback: đi tốt trắng lên 2 ô
+        for f=1,8 do
+            for r=1,8 do
+                local c=board[f][r]
+                if c and c.kind=="Pawn" and c.isWhite then
+                    local m={f1=f,r1=r,f2=f,r2=r+2}
+                    if not board[f][r+1] and not board[f][r+2] then move=m end
                     break
                 end
             end
-            if bestMove then break end
+            if move then break end
         end
     end
 
-    if not bestMove then
-        Status.Text = "⚠️ Không có nước đi hợp lệ!"
+    if not move then
         clearArrows()
-        OverlayGui.Enabled = false
+        Status.Text="⚠️ Không có nước hợp lệ!"
         return
     end
 
-    -- 6. Vẽ mũi tên
-    local fromPos = boardData.worldPos(bestMove.f1, bestMove.r1)
-    local toPos = boardData.worldPos(bestMove.f2, bestMove.r2)
-    local moveKey = tostring(fromPos) .. "->" .. tostring(toPos)
+    local fromX,fromY = cellCenter(move.f1,move.r1,vw,vh)
+    local toX,toY     = cellCenter(move.f2,move.r2,vw,vh)
+    local key = string.format("%d%d-%d%d",move.f1,move.r1,move.f2,move.r2)
 
-    Status.Text = string.format(
-        "✅ Nước tốt nhất: %s%d -> %s%d (score %.2f)",
-        string.char(64 + bestMove.f1), bestMove.r1,
-        string.char(64 + bestMove.f2), bestMove.r2,
-        score or 0
-    )
+    Status.Text = string.format("✅ %s%d → %s%d (score %.2f)",
+        string.char(64+move.f1),move.r1,
+        string.char(64+move.f2),move.r2,
+        score or 0)
 
-    if moveKey == lastMoveKey and OverlayGui.Enabled then return end
-    lastMoveKey = moveKey
+    if key==lastMoveKey then return end
+    lastMoveKey=key
 
     clearArrows()
-    if not showHint then return end
+    if not Config.ShowHint then return end
 
-    local from2D = worldToScreen(fromPos)
-    local to2D = worldToScreen(toPos)
-    if from2D and to2D then
-        OverlayGui.Enabled = true
-        createArrow(from2D, to2D)
-    else
-        OverlayGui.Enabled = false
-    end
+    createArrow(Vector2.new(fromX,fromY), Vector2.new(toX,toY))
 end
 
 RunService.RenderStepped:Connect(function()
-    pcall(updateLoop)
+    pcall(update)
 end)
 
--- ========================================================
--- 🧹 DỌN DẸP
--- ========================================================
-pcall(function()
-    LocalPlayer.AncestryChanged:Connect(function()
-        if not LocalPlayer:IsDescendantOf(game) then
-            clearArrows()
-            OverlayGui:Destroy()
-        end
-    end)
-end)
-
-log("✅ RoChess Auto-Solver v2 đã khởi chạy! Bấm ♟️ để mở menu.")
+print("✅ RoChess Solver v3 đã load! Bấm ♟️ để mở menu.")
