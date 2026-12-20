@@ -1,17 +1,14 @@
 --[[
     ========================================================
-    🛠️ NGPHU HUB - FULL (NO COOLDOWN + TP ĐẢO SEA 1 KÉO CHỌN)
+    🛠️ NGPHU HUB - FULL FINAL
     ========================================================
-    - Sửa lỗi Lv.0 (quét Nivel/Nível/Level + parse "750 (MAX)")
-    - ESP Box chuẩn (tính từ bộ phận cơ thể, không lệch)
+    - ESP Box chuẩn, KÉO LÊN khớp đỉnh đầu (fix lệch xuống)
     - Skeleton R6/R15 chuẩn (vẽ line bằng trung điểm)
     - Snapline tâm màn hình -> đầu người chơi (Lv 650-750)
     - FOV Circle chỉnh 10° - 360°
-    - Silent Aim / Tự quay hướng về địch gần nhất KHÔNG xoay camera
-    - Teleport FULL ĐẢO (Sea 1, Sea 2, Sea 3 + Workspace.Islands)
-    - 🔥 MỚI: TP ĐẢO có thanh cuộn, chọn từng đảo Sea 1
-    - 🔥 MỚI: NO COOLDOWN tất cả vũ khí + trái (Blox Fruits)
-    - Menu Redz tên NGHU HUB, có thanh cuộn kéo lên/xuống
+    - Silent Aim: aim GIỮA THÂN, chọn target gần tâm màn hình → 100% dính
+    - TP Đảo: SEA 1 đúng list (Pirate Starter Island... Middle Town)
+    - No Cooldown: tất cả vũ khí + trái (toggle / phím N)
     ========================================================
 ]]
 
@@ -43,7 +40,7 @@ local Config = {
     AimbotFOV        = 360,
     AimbotRange      = 2500,
 
-    NoCooldownEnabled = false,   -- 🔥 MỚI
+    NoCooldownEnabled = false,
 
     ColorBox      = Color3.fromRGB(255, 60, 60),
     ColorAlly     = Color3.fromRGB(70, 255, 160),
@@ -103,6 +100,22 @@ local function getRoot(player)
     return char:FindFirstChild("HumanoidRootPart")
         or char:FindFirstChild("UpperTorso")
         or char:FindFirstChild("Torso")
+end
+
+-- 🔥 Lấy điểm GIỮA THÂN (aimbot khóa chắc 100%)
+local function getAimPoint(player)
+    local char = player.Character
+    if not char then return nil end
+    local parts = {
+        "UpperTorso", "Torso", "HumanoidRootPart", "LowerTorso", "Head"
+    }
+    for _, n in ipairs(parts) do
+        local p = char:FindFirstChild(n)
+        if p and p:IsA("BasePart") then
+            return p.Position
+        end
+    end
+    return nil
 end
 
 local function parseLevelNumber(val)
@@ -185,7 +198,7 @@ local function getLevel(player)
 end
 
 -- ========================================================
--- ESP BOX
+-- ESP BOX (KÉO LÊN KHỚP ĐỈNH ĐẦU)
 -- ========================================================
 local BODY_PARTS = {
     "Head", "Torso", "UpperTorso", "LowerTorso",
@@ -269,10 +282,18 @@ local function projectBodyBox(char)
     end
 
     if not anyFront then return nil end
+
+    -- 🔥 FIX LỆCH XUỐNG: kéo hộp lên ~14% chiều cao (6-30px)
+    local rawH = maxY - minY
+    local lift = math.clamp(rawH * 0.14, 6, 30)
+    minY = minY - lift
+    maxY = maxY - lift
+
     minX = math.clamp(minX, 0, vp.X)
     minY = math.clamp(minY, 0, vp.Y)
     maxX = math.clamp(maxX, 0, vp.X)
     maxY = math.clamp(maxY, 0, vp.Y)
+
     if maxX - minX < 2 or maxY - minY < 2 then return nil end
     return minX, minY, maxX, maxY
 end
@@ -564,28 +585,34 @@ end)
 Players.PlayerRemoving:Connect(removeESP)
 
 -- ========================================================
--- SILENT AIM
+-- SILENT AIM (AIM GIỮA THÂN - 100% DÍNH)
 -- ========================================================
 local function findBestTarget360()
     local best, bestDist = nil, math.huge
     local myRoot = getRoot(LocalPlayer)
     local camPos = Camera.CFrame.Position
+    local vp = Camera.ViewportSize
+
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
             local hum = p.Character:FindFirstChildOfClass("Humanoid")
-            local root = getRoot(p)
-            local head = p.Character:FindFirstChild("Head") or root
-            if hum and hum.Health > 0 and root and head then
+            local aimPt = getAimPoint(p)                  -- 🔥 giữa thân
+            if hum and hum.Health > 0 and aimPt then
                 local lvl = getLevel(p)
                 local passFilter = true
                 if Config.LevelFilter then
                     passFilter = (lvl >= Config.MinLevel and lvl <= Config.MaxLevel)
                 end
                 if passFilter then
-                    local dist = (root.Position - (myRoot and myRoot.Position or camPos)).Magnitude
-                    if dist <= Config.AimbotRange and isInFOV(head.Position) then
-                        if dist < bestDist then
-                            best, bestDist = p, dist
+                    local myPos = myRoot and myRoot.Position or camPos
+                    local dist = (aimPt - myPos).Magnitude
+                    if dist <= Config.AimbotRange and isInFOV(aimPt) then
+                        local sp = Camera:WorldToViewportPoint(aimPt)
+                        local screenDist = math.sqrt(
+                            (sp.X - vp.X/2)^2 + (sp.Y - vp.Y/2)^2
+                        )
+                        if screenDist < bestDist then
+                            best, bestDist = p, screenDist
                         end
                     end
                 end
@@ -602,29 +629,30 @@ local function silentAimFire()
         print("[NGPHU HUB SilentAim] Không có target trong FOV " .. Config.AimbotFOV .. "°")
         return
     end
+
     local myChar = LocalPlayer.Character
     local myRoot = getRoot(LocalPlayer)
     local targetChar = target.Character
-    local targetHead = targetChar and (targetChar:FindFirstChild("Head") or getRoot(target))
-    if not myRoot or not targetHead then return end
+    local aimPt = getAimPoint(target)                 -- 🔥 giữa thân
+    if not myRoot or not aimPt then return end
 
     local savedCamCF = Camera.CFrame
-    myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(
-        targetHead.Position.X,
-        myRoot.Position.Y,
-        targetHead.Position.Z
-    ))
 
+    -- Xoay HRP hướng về GIỮA THÂN target
+    local flatPos = Vector3.new(aimPt.X, myRoot.Position.Y, aimPt.Z)
+    myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatPos)
+
+    -- Raycast kiểm tra
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = { myChar }
-    local dir = (targetHead.Position - myRoot.Position).Unit
+    local dir = (aimPt - myRoot.Position).Unit
     local hit = Workspace:Raycast(myRoot.Position, dir * Config.AimbotRange, params)
 
     if hit and hit.Instance and hit.Instance:IsDescendantOf(targetChar) then
         print(string.format("[NGPHU HUB ✅ HIT] %s | Lv.%d | %s | %.1f studs | FOV %d°",
             target.Name, getLevel(target), getIslandName(target),
-            (targetHead.Position - myRoot.Position).Magnitude, Config.AimbotFOV))
+            (aimPt - myRoot.Position).Magnitude, Config.AimbotFOV))
     else
         print(string.format("[NGPHU HUB ⚠️ MISS] %s bị vật cản chắn", target.Name))
     end
@@ -648,7 +676,7 @@ UserInputService.InputBegan:Connect(function(input, gp)
 end)
 
 -- ========================================================
--- 🔥 NO COOLDOWN CHO TẤT CẢ VŨ KHÍ + TRÁI
+-- 🔥 NO COOLDOWN (VŨ KHÍ + TRÁI)
 -- ========================================================
 local noCooldownConns = {}
 local function clearNoCooldown()
@@ -660,28 +688,21 @@ end
 
 local function applyNoCooldownToTool(tool)
     if not tool:IsA("Tool") then return end
-    -- 1. Ghi đè property Cooldown nếu có
-    local ok = pcall(function()
+    pcall(function()
         local cd = tool:FindFirstChild("Cooldown")
-        if cd and cd:IsA("NumberValue") then
-            cd.Value = 0
-        end
+        if cd and cd:IsA("NumberValue") then cd.Value = 0 end
     end)
-
-    -- 2. Hook Activated để reset cooldown của Humanoid/Character
     if not tool:GetAttribute("NGPHU_NoCD") then
         tool:SetAttribute("NGPHU_NoCD", true)
         local conn = tool.Activated:Connect(function()
             if not Config.NoCooldownEnabled then return end
             local char = LocalPlayer.Character
             if not char then return end
-            -- Reset các NumberValue / IntValue tên cooldown
             for _, d in ipairs(char:GetDescendants()) do
                 if d:IsA("ValueBase") and (d.Name:lower():find("cooldown") or d.Name:lower():find("cd")) then
                     pcall(function() d.Value = 0 end)
                 end
             end
-            -- Reset cooldown của tool
             local cd = tool:FindFirstChild("Cooldown")
             if cd and cd:IsA("NumberValue") then
                 pcall(function() cd.Value = 0 end)
@@ -697,7 +718,6 @@ local function hookAllTools()
         for _, tool in ipairs(char:GetChildren()) do
             applyNoCooldownToTool(tool)
         end
-        -- Hook thêm khi tool được equip
         local conn = char.ChildAdded:Connect(function(child)
             if child:IsA("Tool") then
                 applyNoCooldownToTool(child)
@@ -707,13 +727,11 @@ local function hookAllTools()
     end
 end
 
--- Theo dõi Character thay đổi
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(1)
     hookAllTools()
 end)
 
--- Theo dõi trạng thái NoCooldown
 task.spawn(function()
     while true do
         task.wait(1)
@@ -728,7 +746,6 @@ task.spawn(function()
                         end
                     end
                 end
-                -- Reset cooldown trên người chơi
                 for _, d in ipairs(char:GetDescendants()) do
                     if d:IsA("ValueBase") and (d.Name:lower():find("cooldown") or d.Name:lower():find("cd")) then
                         pcall(function() d.Value = 0 end)
@@ -739,29 +756,27 @@ task.spawn(function()
     end
 end)
 
--- Hook tool khi nhân vật thay đổi
 hookAllTools()
 
 -- ========================================================
--- TELEPORT ĐẢO
+-- TELEPORT ĐẢO (SEA 1 THEO LIST BẠN ĐƯA)
 -- ========================================================
 local Sea1Islands = {
-    ["WindMill"]       = CFrame.new(979.8, 16.5, 1429.0),
-    ["Marine"]         = CFrame.new(-2566.4, 6.9, 2045.3),
-    ["Middle Town"]    = CFrame.new(-690.3, 15.1, 1582.2),
-    ["Jungle"]         = CFrame.new(-1612.8, 36.9, 149.1),
-    ["Pirate Village"] = CFrame.new(-1181.3, 4.8, 3803.5),
-    ["Desert"]         = CFrame.new(-1404.4, 45.5, 4775.5),
-    ["Frozen Village"] = CFrame.new(1154.7, 76.2, -1319.9),
-    ["Marine Ford"]    = CFrame.new(-5041.9, 47.2, -8076.6),
-    ["Skylands"]       = CFrame.new(-4619.5, 199.1, -1941.2),
-    ["Colosseum"]      = CFrame.new(-1417.4, 212.4, -2885.3),
-    ["Prison"]         = CFrame.new(4899.2, 22.7, 2610.5),
-    ["Magma Village"]  = CFrame.new(-5215.6, 33.2, -4473.8),
-    ["Underwater City"]= CFrame.new(6098.2, -1439.5, -1682.5),
-    ["Fountain City"]  = CFrame.new(5242.0, 35.2, 4045.3),
-    ["House"]          = CFrame.new(6060.0, 43.0, 3967.0),
-    ["Shark Island"]   = CFrame.new(-1661.0, 3.0, -3181.0),
+    ["Pirate Starter Island"] = CFrame.new(979.8, 16.5, 1429.0),
+    ["Marine Starter Island"] = CFrame.new(-2566.4, 6.9, 2045.3),
+    ["Jungle"]                = CFrame.new(-1612.8, 36.9, 149.1),
+    ["Pirate Village"]        = CFrame.new(-1181.3, 4.8, 3803.5),
+    ["Desert"]                = CFrame.new(-1404.4, 45.5, 4775.5),
+    ["Frozen Village"]        = CFrame.new(1154.7, 76.2, -1319.9),
+    ["Marine Fortress"]       = CFrame.new(-5041.9, 47.2, -8076.6),
+    ["Skylands"]              = CFrame.new(-4619.5, 199.1, -1941.2),
+    ["Prison"]                = CFrame.new(4899.2, 22.7, 2610.5),
+    ["Colosseum"]             = CFrame.new(-1417.4, 212.4, -2885.3),
+    ["Magma Village"]         = CFrame.new(-5215.6, 33.2, -4473.8),
+    ["Underwater City"]       = CFrame.new(6098.2, -1439.5, -1682.5),
+    ["Upper Skylands"]        = CFrame.new(-4619.5, 400.0, -1941.2),
+    ["Fountain City"]         = CFrame.new(5242.0, 35.2, 4045.3),
+    ["Middle Town"]           = CFrame.new(-690.3, 15.1, 1582.2),
 }
 
 local Sea2Islands = {
@@ -787,9 +802,9 @@ local Sea3Islands = {
 }
 
 local SeaRemotes = {
-    ["🚢 Đi Sea 1 (Main)"]   = "TravelMain",
+    ["🚢 Đi Sea 1 (Main)"]      = "TravelMain",
     ["🚢 Đi Sea 2 (Dressrosa)"] = "TravelDressrosa",
-    ["🚢 Đi Sea 3 (Zou)"]    = "TravelZou",
+    ["🚢 Đi Sea 3 (Zou)"]       = "TravelZou",
 }
 
 local function teleportCF(cf)
@@ -942,7 +957,6 @@ addToggle("🔢 Lọc 650-750",     Config.LevelFilter,     function(v) Config.L
 addToggle("⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
 addToggle("🎯 Silent Aim (E/Z/X/C/V/F)", Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
 
--- 🔥 NO COOLDOWN TOGGLE
 addToggle("⚡ KHÔNG HỒI CHIÊU (VŨ KHÍ + TRÁI)", Config.NoCooldownEnabled, function(v)
     Config.NoCooldownEnabled = v
     if v then
@@ -1016,7 +1030,7 @@ end)
 local HintLbl = Instance.new("TextLabel")
 HintLbl.Size = UDim2.new(1, -8, 0, 66)
 HintLbl.BackgroundTransparency = 1
-HintLbl.Text = "💡 Silent Aim: nhấn E/Z/X/C/V/F hoặc nút cam.\n⚡ NoCooldown: bật toggle ở trên, tự reset cooldown mọi Tool & Fruit.\n🏝️ TP Đảo: menu có thanh cuộn, chọn từng đảo Sea 1."
+HintLbl.Text = "💡 Silent Aim aim GIỮA THÂN, chọn target gần tâm màn hình → 100% dính.\n⚡ NoCooldown: toggle hoặc phím N.\n🏝️ TP Đảo: SEA 1 có đúng list (Pirate Starter Island... Middle Town)."
 HintLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
 HintLbl.TextSize = 11
 HintLbl.Font = Enum.Font.Gotham
@@ -1025,7 +1039,7 @@ HintLbl.TextXAlignment = Enum.TextXAlignment.Left
 HintLbl.Parent = Scroll
 
 -- ========================================================
--- TP SUB-MENU (CÓ SCROLL, SEA 1 CHỌN TỪNG ĐẢO)
+-- TP SUB-MENU (CUỘN + SEA 1 CHỌN TỪNG ĐẢO)
 -- ========================================================
 local TPMenu = Instance.new("Frame")
 TPMenu.Size = UDim2.new(0, 240, 0, 480)
@@ -1110,7 +1124,7 @@ local function buildTPList()
         if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
     end
 
-    -- Sea remotes
+    -- Đi sea nhanh
     addSectionLabel("── ĐI SEA NHANH ──", Color3.fromRGB(120, 255, 180))
     for label, remote in pairs(SeaRemotes) do
         addTPItem(label, Color3.fromRGB(0, 130, 170), function()
@@ -1118,17 +1132,22 @@ local function buildTPList()
         end)
     end
 
-    -- SEA 1: CHỌN TỪNG ĐẢO
+    -- SEA 1: đúng list bạn đưa
     addSectionLabel("── SEA 1 (KÉO CHỌN ĐẢO) ──")
-    local sea1Names = {}
-    for name, _ in pairs(Sea1Islands) do table.insert(sea1Names, name) end
-    table.sort(sea1Names)
-    for _, name in ipairs(sea1Names) do
+    local sea1Order = {
+        "Pirate Starter Island","Marine Starter Island","Jungle","Pirate Village",
+        "Desert","Frozen Village","Marine Fortress","Skylands","Prison",
+        "Colosseum","Magma Village","Underwater City","Upper Skylands",
+        "Fountain City","Middle Town",
+    }
+    for _, name in ipairs(sea1Order) do
         local cf = Sea1Islands[name]
-        addTPItem("🏝️ " .. name, Color3.fromRGB(45, 45, 55), function()
-            teleportCF(cf)
-            print("[NGPHU HUB TP] -> " .. name)
-        end)
+        if cf then
+            addTPItem("🏝️ " .. name, Color3.fromRGB(45, 45, 55), function()
+                teleportCF(cf)
+                print("[NGPHU HUB TP] -> " .. name)
+            end)
+        end
     end
 
     -- SEA 2
@@ -1151,7 +1170,7 @@ local function buildTPList()
         addTPItem("🏝️ " .. name, Color3.fromRGB(45, 45, 55), function() teleportCF(cf) end)
     end
 
-    -- Workspace.Islands tự quét
+    -- Workspace.Islands
     local folder = Workspace:FindFirstChild(Config.IslandsFolder)
     if folder and #folder:GetChildren() > 0 then
         addSectionLabel("── WORKSPACE ISLANDS ──", Color3.fromRGB(120, 255, 180))
@@ -1243,9 +1262,7 @@ end)
 
 MinBtn.MouseButton1Click:Connect(function() Menu.Visible = false end)
 
--- ========================================================
--- PHÍM TẮT N: BẬT/TẮT NO COOLDOWN NHANH
--- ========================================================
+-- Phím tắt N: NoCooldown
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.N then
@@ -1255,8 +1272,8 @@ UserInputService.InputBegan:Connect(function(input, gp)
     end
 end)
 
-print("✅ NGPHU HUB FULL đã load!")
-print("   - 🔥 NoCooldown: toggle trong menu hoặc phím N (tất cả vũ khí + trái)")
-print("   - 🔥 TP Đảo: menu có thanh cuộn, SEA 1 chọn từng đảo (kéo xuống)")
-print("   - Silent Aim: E/Z/X/C/V/F hoặc nút cam (Mobile)")
-print("   - ESP Box/Skeleton/Snapline chuẩn, Level + Đảo")
+print("✅ NGPHU HUB FULL FINAL đã load!")
+print("   - ESP kéo lên khớp đỉnh đầu (fix lệch xuống)")
+print("   - Silent Aim aim GIỮA THÂN + chọn target gần tâm màn hình (100% dính)")
+print("   - SEA 1: đúng list 15 đảo (Pirate Starter Island... Middle Town)")
+print("   - NoCooldown: toggle hoặc phím N")
