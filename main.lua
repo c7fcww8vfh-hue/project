@@ -1,14 +1,15 @@
 --[[
     ========================================================
-    🛠️ DEVELOPER TEST TOOL v2 (Roblox Studio LocalScript)
+    🛠️ NGPHU HUB - PROJETO REMASTERIZADO (DEV TEST TOOL)
     ========================================================
-    - ESP Box chuẩn (8 góc OBB)
-    - Skeleton ESP (R6/R15)
-    - Snapline từ tâm màn hình tới target
-    - FOV Circle động (10°–360°)
-    - Silent Aim 360° (không xoay camera, phím E)
-    - Hiển thị Level chính xác (đa nguồn)
-    - Teleport tới bất kỳ Island trong Workspace.Islands
+    - Sửa lỗi Lv.0 (quét Nivel/Nível/Level + parse "750 (MAX)")
+    - ESP Box chuẩn (tính từ bộ phận cơ thể, không lệch)
+    - Skeleton R6/R15 chuẩn (vẽ line bằng trung điểm)
+    - Snapline tâm màn hình -> đầu người chơi (Lv 650-750)
+    - FOV Circle chỉnh 10° - 360°
+    - Silent Aim / Tự quay hướng về địch gần nhất KHÔNG xoay camera
+    - Teleport FULL ĐẢO (Sea 1, Sea 2, Sea 3 + Workspace.Islands)
+    - Menu Redz tên NGHU HUB, có thanh cuộn kéo lên/xuống
     ========================================================
 ]]
 
@@ -16,6 +17,7 @@ local Players          = game:GetService("Players")
 local Workspace        = game:GetService("Workspace")
 local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage= game:GetService("ReplicatedStorage")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera      = Workspace.CurrentCamera
@@ -36,8 +38,7 @@ local Config = {
     MaxLevel        = 750,
 
     SilentAimEnabled = true,
-    SilentAimKey     = Enum.KeyCode.E,
-    AimbotFOV        = 360,     -- độ (10 - 360)
+    AimbotFOV        = 360,
     AimbotRange      = 2500,
 
     ColorBox      = Color3.fromRGB(255, 60, 60),
@@ -51,12 +52,12 @@ local Config = {
 }
 
 -- ========================================================
--- OVERLAY
+-- OVERLAY (IgnoreGuiInset = false để khớp WorldToViewportPoint)
 -- ========================================================
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "DeveloperTestOverlay"
+ScreenGui.Name = "NGPHUHUB_Overlay"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true
+ScreenGui.IgnoreGuiInset = false -- QUAN TRỌNG: khớp tọa độ viewport
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
@@ -65,7 +66,7 @@ ESPContainer.Size = UDim2.new(1, 0, 1, 0)
 ESPContainer.BackgroundTransparency = 1
 ESPContainer.Parent = ScreenGui
 
--- FOV circle
+-- FOV Circle
 local fovCircle = Instance.new("Frame")
 fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
 fovCircle.Position = UDim2.new(0.5, 0, 0.5, 0)
@@ -93,129 +94,210 @@ end
 -- ========================================================
 -- HELPERS
 -- ========================================================
-local function getChar(player) return player.Character end
-
 local function getRoot(player)
-    local char = getChar(player)
+    local char = player.Character
     if not char then return nil end
     return char:FindFirstChild("HumanoidRootPart")
         or char:FindFirstChild("UpperTorso")
         or char:FindFirstChild("Torso")
 end
 
--- Tìm Level từ nhiều nguồn
+local function parseLevelNumber(val)
+    if type(val) == "number" then
+        if val > 0 then return val end
+        return nil
+    end
+    if type(val) == "string" then
+        local digits = val:match("%d+")
+        if digits then
+            local n = tonumber(digits)
+            if n and n > 0 then return n end
+        end
+    end
+    return nil
+end
+
+local function isLevelName(name)
+    local n = tostring(name):lower()
+    return n:find("level") or n:find("lvl") or n:find("nivel")
+        or n:find("nível") or n:find("cấp") or n:find("lv")
+end
+
+-- Quét Level cực kỹ: leaderstats/Nivel/Level + Attributes + Character + PlayerGui
 local function getLevel(player)
-    -- 1) leaderstats
-    local ls = player:FindFirstChild("leaderstats")
-    if ls then
-        for _, v in ipairs(ls:GetChildren()) do
-            if v:IsA("ValueBase") then
-                local n = v.Name:lower()
-                if n:find("level") or n:find("lvl") or n:find("cấp") then
-                    local num = tonumber(v.Value)
-                    if num and num > 0 then return num end
+    -- 1. leaderstats và các Folder/Value trong Player
+    for _, child in ipairs(player:GetChildren()) do
+        if child:IsA("Folder") then
+            for _, v in ipairs(child:GetChildren()) do
+                if v:IsA("ValueBase") and isLevelName(v.Name) then
+                    local num = parseLevelNumber(v.Value)
+                    if num then return num end
+                end
+            end
+        elseif child:IsA("ValueBase") and isLevelName(child.Name) then
+            local num = parseLevelNumber(child.Value)
+            if num then return num end
+        end
+    end
+
+    -- 2. Descendants của Player (StringValue/IntValue...)
+    for _, d in ipairs(player:GetDescendants()) do
+        if d:IsA("ValueBase") and isLevelName(d.Name) then
+            local num = parseLevelNumber(d.Value)
+            if num then return num end
+        end
+    end
+
+    -- 3. Attributes của Player
+    for _, attr in ipairs({"Level","level","Lv","lvl","Nivel","Nível","nivel","NIVEL"}) do
+        local num = parseLevelNumber(player:GetAttribute(attr))
+        if num then return num end
+    end
+
+    -- 4. Character / Humanoid / BillboardGui / TextLabel trên đầu
+    local char = player.Character
+    if char then
+        for _, attr in ipairs({"Level","level","Lv","lvl","Nivel","Nível"}) do
+            local num = parseLevelNumber(char:GetAttribute(attr))
+            if num then return num end
+        end
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("ValueBase") and isLevelName(d.Name) then
+                local num = parseLevelNumber(d.Value)
+                if num then return num end
+            elseif d:IsA("TextLabel") then
+                local txt = tostring(d.Text)
+                if isLevelName(txt) or txt:lower():find("lv") then
+                    local num = parseLevelNumber(txt)
+                    if num then return num end
                 end
             end
         end
     end
-    -- 2) Attributes player
-    for _, attr in ipairs({"Level", "level", "Lv", "lvl", "LEVEL"}) do
-        local v = player:GetAttribute(attr)
-        if type(v) == "number" and v > 0 then return v end
-    end
-    -- 3) Attributes character
-    local char = getChar(player)
-    if char then
-        for _, attr in ipairs({"Level", "level", "Lv", "lvl"}) do
-            local v = char:GetAttribute(attr)
-            if type(v) == "number" and v > 0 then return v end
-        end
-        -- ValueBase trong Character
-        for _, d in ipairs(char:GetDescendants()) do
-            if d:IsA("ValueBase") and d.Name:lower():find("level") then
-                local num = tonumber(d.Value)
-                if num and num > 0 then return num end
-            end
-        end
-    end
-    -- 4) PlayerGui labels
+
+    -- 5. PlayerGui (đặc biệt LocalPlayer: "Lv. 750 (MAX)")
     local pg = player:FindFirstChildOfClass("PlayerGui")
     if pg then
         for _, d in ipairs(pg:GetDescendants()) do
-            if d:IsA("TextLabel") and d.Name:lower():find("level") then
-                local num = tonumber(d.Text:match("%d+"))
-                if num and num > 0 then return num end
+            if d:IsA("TextLabel") then
+                local txt = tostring(d.Text)
+                if txt:lower():find("lv") or isLevelName(txt) then
+                    local num = parseLevelNumber(txt)
+                    if num then return num end
+                end
             end
         end
     end
+
     return 0
 end
 
-local function getIslandName(player)
-    if not Config.ShowIsland then return "" end
-    local root = getRoot(player)
-    if not root then return "" end
-    local folder = Workspace:FindFirstChild(Config.IslandsFolder)
-    if not folder then return "" end
-    for _, island in ipairs(folder:GetChildren()) do
-        local ok, name = pcall(function()
-            if island:IsA("BasePart") then
-                local lp = island.CFrame:PointToObjectSpace(root.Position)
-                local half = island.Size / 2
-                if math.abs(lp.X) <= half.X + 20
-                and math.abs(lp.Y) <= half.Y + 30
-                and math.abs(lp.Z) <= half.Z + 20 then
-                    return island.Name
-                end
-            elseif island:IsA("Model") then
-                local cf, size = island:GetBoundingBox()
-                local lp = cf:PointToObjectSpace(root.Position)
-                local half = size / 2
-                if math.abs(lp.X) <= half.X + 20
-                and math.abs(lp.Y) <= half.Y + 30
-                and math.abs(lp.Z) <= half.Z + 20 then
-                    return island.Name
+-- ========================================================
+-- ESP BOX TỪ BỘ PHẬN CƠ THỂ (tránh bị phụ kiện làm lệch)
+-- ========================================================
+local BODY_PARTS = {
+    "Head", "Torso", "UpperTorso", "LowerTorso",
+    "Left Arm", "Right Arm", "Left Leg", "Right Leg",
+    "LeftUpperArm", "LeftLowerArm", "LeftHand",
+    "RightUpperArm", "RightLowerArm", "RightHand",
+    "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+    "RightUpperLeg", "RightLowerLeg", "RightFoot",
+}
+
+local function getBodyCorners(char)
+    local parts = {}
+    for _, n in ipairs(BODY_PARTS) do
+        local p = char:FindFirstChild(n)
+        if p and p:IsA("BasePart") then table.insert(parts, p) end
+    end
+    if #parts == 0 then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root then
+            return {
+                root.Position + Vector3.new(-1, 3, -1),
+                root.Position + Vector3.new( 1, 3, -1),
+                root.Position + Vector3.new(-1, 3,  1),
+                root.Position + Vector3.new( 1, 3,  1),
+                root.Position + Vector3.new(-1,-3, -1),
+                root.Position + Vector3.new( 1,-3, -1),
+                root.Position + Vector3.new(-1,-3,  1),
+                root.Position + Vector3.new( 1,-3,  1),
+            }
+        end
+        return nil
+    end
+
+    local minV = Vector3.new(math.huge, math.huge, math.huge)
+    local maxV = Vector3.new(-math.huge, -math.huge, -math.huge)
+
+    for _, p in ipairs(parts) do
+        local cf, sz = p.CFrame, p.Size
+        local h = sz / 2
+        for _, sx in ipairs({-1, 1}) do
+            for _, sy in ipairs({-1, 1}) do
+                for _, sz2 in ipairs({-1, 1}) do
+                    local corner = cf * Vector3.new(sx * h.X, sy * h.Y, sz2 * h.Z)
+                    minV = Vector3.new(math.min(minV.X, corner.X), math.min(minV.Y, corner.Y), math.min(minV.Z, corner.Z))
+                    maxV = Vector3.new(math.max(maxV.X, corner.X), math.max(maxV.Y, corner.Y), math.max(maxV.Z, corner.Z))
                 end
             end
-        end)
-        if ok and name then return name end
+        end
     end
-    return ""
+
+    return {
+        Vector3.new(minV.X, minV.Y, minV.Z),
+        Vector3.new(maxV.X, minV.Y, minV.Z),
+        Vector3.new(minV.X, maxV.Y, minV.Z),
+        Vector3.new(maxV.X, maxV.Y, minV.Z),
+        Vector3.new(minV.X, minV.Y, maxV.Z),
+        Vector3.new(maxV.X, minV.Y, maxV.Z),
+        Vector3.new(minV.X, maxV.Y, maxV.Z),
+        Vector3.new(maxV.X, maxV.Y, maxV.Z),
+    }
 end
 
-local function projectBoundingBox(model)
-    local cf, size = model:GetBoundingBox()
-    local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
-    local corners = {
-        cf * Vector3.new(-hx, -hy, -hz), cf * Vector3.new( hx, -hy, -hz),
-        cf * Vector3.new(-hx,  hy, -hz), cf * Vector3.new( hx,  hy, -hz),
-        cf * Vector3.new(-hx, -hy,  hz), cf * Vector3.new( hx, -hy,  hz),
-        cf * Vector3.new(-hx,  hy,  hz), cf * Vector3.new( hx,  hy,  hz),
-    }
+local function projectBodyBox(char)
+    local corners = getBodyCorners(char)
+    if not corners then return nil end
+
+    local vp = Camera.ViewportSize
     local minX, minY = math.huge, math.huge
     local maxX, maxY = -math.huge, -math.huge
-    local anyOn = false
+    local anyFront = false
+
     for _, c in ipairs(corners) do
         local sp, on = Camera:WorldToViewportPoint(c)
-        if on then
-            anyOn = true
+        if sp.Z > 0 then
+            anyFront = true
             if sp.X < minX then minX = sp.X end
             if sp.Y < minY then minY = sp.Y end
             if sp.X > maxX then maxX = sp.X end
             if sp.Y > maxY then maxY = sp.Y end
         end
     end
-    if not anyOn then return nil end
+
+    if not anyFront then return nil end
+
+    -- Giới hạn để hộp không bị tràn quá to khi ở ngoài màn hình
+    minX = math.clamp(minX, 0, vp.X)
+    minY = math.clamp(minY, 0, vp.Y)
+    maxX = math.clamp(maxX, 0, vp.X)
+    maxY = math.clamp(maxY, 0, vp.Y)
+
+    if maxX - minX < 2 or maxY - minY < 2 then return nil end
     return minX, minY, maxX, maxY
 end
 
+-- ========================================================
+-- SKELETON + DRAW LINE CHUẨN (trung điểm)
+-- ========================================================
 local function getSkeletonPairs(char)
-    local bonePairs = {}
+    local list = {}
     local function add(a, b)
         local pa = char:FindFirstChild(a)
         local pb = char:FindFirstChild(b)
         if pa and pb and pa:IsA("BasePart") and pb:IsA("BasePart") then
-            table.insert(bonePairs, { pa, pb })
+            table.insert(list, { pa, pb })
         end
     end
     local hum = char:FindFirstChildOfClass("Humanoid")
@@ -231,18 +313,21 @@ local function getSkeletonPairs(char)
         add("LowerTorso", "LeftUpperLeg"); add("LeftUpperLeg", "LeftLowerLeg"); add("LeftLowerLeg", "LeftFoot")
         add("LowerTorso", "RightUpperLeg"); add("RightUpperLeg", "RightLowerLeg"); add("RightLowerLeg", "RightFoot")
     end
-    return bonePairs
+    return list
 end
 
+-- Vẽ line CHUẨN: AnchorPoint 0.5,0.5 + Position = trung điểm
 local function drawLine(parent, p1, p2, color, thickness)
     local dir = p2 - p1
     local len = dir.Magnitude
     if len < 1 then return end
     local angle = math.deg(math.atan2(dir.Y, dir.X))
+    local mid = (p1 + p2) / 2
+
     local line = Instance.new("Frame")
-    line.AnchorPoint = Vector2.new(0, 0.5)
-    line.Size = UDim2.new(0, len, 0, thickness or 1.5)
-    line.Position = UDim2.new(0, p1.X, 0, p1.Y)
+    line.AnchorPoint = Vector2.new(0.5, 0.5)
+    line.Size = UDim2.fromOffset(len, thickness or 1.5)
+    line.Position = UDim2.fromOffset(mid.X, mid.Y)
     line.BackgroundColor3 = color
     line.BorderSizePixel = 0
     line.Rotation = angle
@@ -250,21 +335,58 @@ local function drawLine(parent, p1, p2, color, thickness)
     line.Parent = parent
 end
 
--- FOV check
 local function isInFOV(targetPos)
     if Config.AimbotFOV >= 360 then return true end
     local camCF = Camera.CFrame
-    local dir = (targetPos - camCF.Position)
+    local dir = targetPos - camCF.Position
     if dir.Magnitude < 0.01 then return true end
     dir = dir.Unit
-    local look = camCF.LookVector
-    local dot = math.clamp(look:Dot(dir), -1, 1)
+    local dot = math.clamp(camCF.LookVector:Dot(dir), -1, 1)
     local angleDeg = math.deg(math.acos(dot))
     return angleDeg <= Config.AimbotFOV / 2
 end
 
 -- ========================================================
--- ESP
+-- ISLAND NAME
+-- ========================================================
+local function getIslandName(player)
+    if not Config.ShowIsland then return "" end
+    local root = getRoot(player)
+    if not root then return "" end
+
+    -- Ưu tiên folder Islands nếu có
+    local folder = Workspace:FindFirstChild(Config.IslandsFolder)
+    if folder then
+        for _, island in ipairs(folder:GetChildren()) do
+            local ok, name = pcall(function()
+                if island:IsA("BasePart") then
+                    local lp = island.CFrame:PointToObjectSpace(root.Position)
+                    local half = island.Size / 2
+                    if math.abs(lp.X) <= half.X + 25
+                    and math.abs(lp.Y) <= half.Y + 35
+                    and math.abs(lp.Z) <= half.Z + 25 then
+                        return island.Name
+                    end
+                elseif island:IsA("Model") then
+                    local cf, size = island:GetBoundingBox()
+                    local lp = cf:PointToObjectSpace(root.Position)
+                    local half = size / 2
+                    if math.abs(lp.X) <= half.X + 25
+                    and math.abs(lp.Y) <= half.Y + 35
+                    and math.abs(lp.Z) <= half.Z + 25 then
+                        return island.Name
+                    end
+                end
+            end)
+            if ok and name then return name end
+        end
+    end
+
+    return ""
+end
+
+-- ========================================================
+-- ESP OBJECTS
 -- ========================================================
 local ESPObjects = {}
 
@@ -274,25 +396,28 @@ local function createESP(player)
     box.BorderSizePixel = 0
     box.ZIndex = 5
     box.Parent = ESPContainer
+
     local stroke = Instance.new("UIStroke", box)
     stroke.Color = Config.ColorBox
-    stroke.Thickness = 1.5
-    stroke.Transparency = 0.15
+    stroke.Thickness = 1.8
+    stroke.Transparency = 0.1
 
     local nameLbl = Instance.new("TextLabel")
     nameLbl.BackgroundTransparency = 1
     nameLbl.TextColor3 = Config.ColorText
     nameLbl.TextSize = 13
     nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextStrokeTransparency = 0.3
     nameLbl.TextXAlignment = Enum.TextXAlignment.Center
     nameLbl.ZIndex = 6
     nameLbl.Parent = box
 
     local infoLbl = Instance.new("TextLabel")
     infoLbl.BackgroundTransparency = 1
-    infoLbl.TextColor3 = Color3.fromRGB(200, 200, 210)
+    infoLbl.TextColor3 = Color3.fromRGB(255, 220, 120)
     infoLbl.TextSize = 11
-    infoLbl.Font = Enum.Font.Gotham
+    infoLbl.Font = Enum.Font.GothamBold
+    infoLbl.TextStrokeTransparency = 0.3
     infoLbl.TextXAlignment = Enum.TextXAlignment.Center
     infoLbl.ZIndex = 6
     infoLbl.Parent = box
@@ -360,10 +485,10 @@ RunService.RenderStepped:Connect(function()
 
         local char = player.Character
         local hum  = char and char:FindFirstChildOfClass("Humanoid")
+        local lvl  = getLevel(player)
 
         local visible = char ~= nil and hum ~= nil and hum.Health > 0
         if visible and Config.LevelFilter then
-            local lvl = getLevel(player)
             if lvl < Config.MinLevel or lvl > Config.MaxLevel then
                 visible = false
             end
@@ -386,19 +511,18 @@ RunService.RenderStepped:Connect(function()
         end
 
         -- BOX
-        local minX, minY, maxX, maxY = projectBoundingBox(char)
+        local minX, minY, maxX, maxY = projectBodyBox(char)
         if minX and Config.BoxEnabled then
             local w, h = maxX - minX, maxY - minY
             obj.box.Visible = true
-            obj.box.Position = UDim2.new(0, minX, 0, minY)
-            obj.box.Size = UDim2.new(0, w, 0, h)
+            obj.box.Position = UDim2.fromOffset(minX, minY)
+            obj.box.Size = UDim2.fromOffset(w, h)
 
             obj.nameLbl.Position = UDim2.new(0, -40, 0, -20)
             obj.nameLbl.Size = UDim2.new(0, w + 80, 0, 16)
             obj.nameLbl.Text = player.Name
 
-            local lvl = getLevel(player)
-            local lvlText = Config.ShowLevel and ("Lv." .. lvl) or ""
+            local lvlText = Config.ShowLevel and ("Lv." .. tostring(lvl)) or ""
             local islandText = Config.ShowIsland and getIslandName(player) or ""
             local info = lvlText
             if islandText ~= "" then
@@ -416,6 +540,7 @@ RunService.RenderStepped:Connect(function()
             obj.healthBar.Position = UDim2.new(0, 0, 1, 2)
             obj.healthBar.Size = UDim2.new(hp, 0, 0, 4)
             obj.healthBar.BackgroundColor3 = hp > 0.5 and Config.ColorAlly or Config.ColorBox
+            obj.stroke.Color = Config.ColorBox
         else
             obj.box.Visible = false
         end
@@ -429,7 +554,7 @@ RunService.RenderStepped:Connect(function()
             for _, pair in ipairs(getSkeletonPairs(char)) do
                 local p1, on1 = Camera:WorldToViewportPoint(pair[1].Position)
                 local p2, on2 = Camera:WorldToViewportPoint(pair[2].Position)
-                if on1 and on2 then
+                if p1.Z > 0 and p2.Z > 0 then
                     drawLine(obj.skeleton, Vector2.new(p1.X, p1.Y), Vector2.new(p2.X, p2.Y),
                         Config.ColorSkeleton, 1.5)
                 end
@@ -438,15 +563,15 @@ RunService.RenderStepped:Connect(function()
             obj.skeleton.Visible = false
         end
 
-        -- SNAPLINE từ tâm màn hình tới đầu player (chỉ khi trong FOV)
+        -- SNAPLINE
         for _, c in ipairs(obj.lineC:GetChildren()) do
             if c:IsA("Frame") then c:Destroy() end
         end
         if Config.LineEnabled then
             local head = char:FindFirstChild("Head") or getRoot(player)
             if head then
-                local sp, on = Camera:WorldToViewportPoint(head.Position)
-                if on and isInFOV(head.Position) then
+                local sp = Camera:WorldToViewportPoint(head.Position)
+                if sp.Z > 0 and isInFOV(head.Position) then
                     drawLine(obj.lineC, Vector2.new(cx, cy), Vector2.new(sp.X, sp.Y),
                         Config.ColorLine, 1.2)
                 end
@@ -458,29 +583,28 @@ end)
 Players.PlayerRemoving:Connect(removeESP)
 
 -- ========================================================
--- SILENT AIM 360° (KHÔNG XOAY CAMERA)
+-- SILENT AIM 360° / TỰ QUAY HƯỚNG (KHÔNG XOAY CAMERA)
 -- ========================================================
-local function findBestTargetInFOV()
+local function findBestTarget360()
     local best, bestDist = nil, math.huge
+    local myChar = LocalPlayer.Character
     local myRoot = getRoot(LocalPlayer)
     local camPos = Camera.CFrame.Position
 
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
             local hum = p.Character:FindFirstChildOfClass("Humanoid")
-            local head = p.Character:FindFirstChild("Head")
             local root = getRoot(p)
-            if hum and hum.Health > 0 and root then
-                local targetPos = head and head.Position or root.Position
-                local dist = (targetPos - camPos).Magnitude
-                if dist <= Config.AimbotRange then
-                    if Config.LevelFilter then
-                        local lvl = getLevel(p)
-                        if lvl < Config.MinLevel or lvl > Config.MaxLevel then
-                            continue
-                        end
-                    end
-                    if isInFOV(targetPos) then
+            local head = p.Character:FindFirstChild("Head") or root
+            if hum and hum.Health > 0 and root and head then
+                local lvl = getLevel(p)
+                local passFilter = true
+                if Config.LevelFilter then
+                    passFilter = (lvl >= Config.MinLevel and lvl <= Config.MaxLevel)
+                end
+                if passFilter then
+                    local dist = (root.Position - (myRoot and myRoot.Position or camPos)).Magnitude
+                    if dist <= Config.AimbotRange and isInFOV(head.Position) then
                         if dist < bestDist then
                             best, bestDist = p, dist
                         end
@@ -492,83 +616,143 @@ local function findBestTargetInFOV()
     return best
 end
 
+-- Quay hướng nhân vật về mục tiêu, KHÔNG đổi Camera
 local function silentAimFire()
     if not Config.SilentAimEnabled then return end
-    local target = findBestTargetInFOV()
+    local target = findBestTarget360()
     if not target then
-        print("[SilentAim] Không có target trong FOV " .. Config.AimbotFOV .. "°")
+        print("[NGPHU HUB SilentAim] Không có target trong FOV " .. Config.AimbotFOV .. "°")
         return
     end
 
-    local camPos = Camera.CFrame.Position
-    local char = target.Character
-    local head = char and char:FindFirstChild("Head")
-    if not head then return end
+    local myChar = LocalPlayer.Character
+    local myRoot = getRoot(LocalPlayer)
+    local targetChar = target.Character
+    local targetHead = targetChar and (targetChar:FindFirstChild("Head") or getRoot(target))
+    if not myRoot or not targetHead then return end
 
-    -- Hướng bắn (không xoay camera)
-    local direction = (head.Position - camPos).Unit
+    -- Lưu Camera để giữ nguyên sau khi xoay nhân vật
+    local savedCamCF = Camera.CFrame
 
-    -- Raycast test
+    -- Xoay HumanoidRootPart hướng về target (không xoay camera)
+    myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(
+        targetHead.Position.X,
+        myRoot.Position.Y,
+        targetHead.Position.Z
+    ))
+
+    -- Raycast kiểm tra
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = { LocalPlayer.Character }
-    local hit = Workspace:Raycast(camPos, direction * Config.AimbotRange, params)
+    params.FilterDescendantsInstances = { myChar }
+    local dir = (targetHead.Position - myRoot.Position).Unit
+    local hit = Workspace:Raycast(myRoot.Position, dir * Config.AimbotRange, params)
 
-    if hit and hit.Instance and hit.Instance:IsDescendantOf(char) then
-        local dist = (head.Position - camPos).Magnitude
-        print(string.format("[SilentAim ✅ HIT] %s | Lv.%d | Đảo: %s | Khoảng cách: %.1f studs | Góc FOV: %d°",
-            target.Name, getLevel(target), getIslandName(target), dist, Config.AimbotFOV))
+    if hit and hit.Instance and hit.Instance:IsDescendantOf(targetChar) then
+        print(string.format("[NGPHU HUB ✅ HIT] %s | Lv.%d | %s | %.1f studs | FOV %d°",
+            target.Name, getLevel(target), getIslandName(target),
+            (targetHead.Position - myRoot.Position).Magnitude, Config.AimbotFOV))
     else
-        print(string.format("[SilentAim ❌ MISS] %s bị vật cản chắn", target.Name))
+        print(string.format("[NGPHU HUB ⚠️ MISS] %s bị vật cản chắn", target.Name))
     end
-    -- Camera KHÔNG thay đổi
+
+    -- Đảm bảo camera không bị ảnh hưởng
+    task.wait()
+    Camera.CFrame = savedCamCF
 end
 
+-- Phím tắt skill + Silent Aim trên máy tính
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
-    if input.KeyCode == Config.SilentAimKey then
-        silentAimFire()
+    if input.KeyCode == Enum.KeyCode.E
+    or input.KeyCode == Enum.KeyCode.Z
+    or input.KeyCode == Enum.KeyCode.X
+    or input.KeyCode == Enum.KeyCode.C
+    or input.KeyCode == Enum.KeyCode.V
+    or input.KeyCode == Enum.KeyCode.F then
+        if Config.SilentAimEnabled then
+            silentAimFire()
+        end
     end
 end)
 
 -- ========================================================
--- TELEPORT ĐẢO
+-- TELEPORT FULL ĐẢO (Sea 1, Sea 2, Sea 3)
 -- ========================================================
-local function getIslands()
-    local folder = Workspace:FindFirstChild(Config.IslandsFolder)
-    if not folder then return {} end
-    local list = {}
-    for _, obj in ipairs(folder:GetChildren()) do
-        if obj:IsA("BasePart") or obj:IsA("Model") then
-            table.insert(list, obj)
-        end
-    end
-    return list
-end
+local Sea1Islands = {
+    ["WindMill"]       = CFrame.new(979.8, 16.5, 1429.0),
+    ["Marine"]         = CFrame.new(-2566.4, 6.9, 2045.3),
+    ["Middle Town"]    = CFrame.new(-690.3, 15.1, 1582.2),
+    ["Jungle"]         = CFrame.new(-1612.8, 36.9, 149.1),
+    ["Pirate Village"] = CFrame.new(-1181.3, 4.8, 3803.5),
+    ["Desert"]         = CFrame.new(-1404.4, 45.5, 4775.5),
+    ["Frozen Village"] = CFrame.new(1154.7, 76.2, -1319.9),
+    ["Marine Ford"]    = CFrame.new(-5041.9, 47.2, -8076.6),
+    ["Skylands"]       = CFrame.new(-4619.5, 199.1, -1941.2),
+    ["Colosseum"]      = CFrame.new(-1417.4, 212.4, -2885.3),
+    ["Prison"]         = CFrame.new(4899.2, 22.7, 2610.5),
+    ["Magma Village"]  = CFrame.new(-5215.6, 33.2, -4473.8),
+    ["Underwater City"]= CFrame.new(6098.2, -1439.5, -1682.5),
+    ["Fountain City"]  = CFrame.new(5242.0, 35.2, 4045.3),
+    ["House"]          = CFrame.new(6060.0, 43.0, 3967.0),
+    ["Shark Island"]   = CFrame.new(-1661.0, 3.0, -3181.0),
+}
 
-local function teleportToIsland(island)
+local Sea2Islands = {
+    ["Kingdom of Rose"]= CFrame.new(-2035.8, 51.2, -6329.1),
+    ["Green Zone"]     = CFrame.new(-2441.3, 63.4, -7073.2),
+    ["Graveyard"]      = CFrame.new(-3187.0, 24.9, -10062.0),
+    ["Snow Mountain"]  = CFrame.new(2247.7, 62.5, -7370.4),
+    ["Hot and Cold"]   = CFrame.new(2800.0, 40.0, -5900.0),
+    ["Cursed Ship"]    = CFrame.new(922.5, 125.3, -14191.0),
+    ["Ice Castle"]     = CFrame.new(2814.2, 80.7, -9632.7),
+    ["Forgotten Island"]=CFrame.new(-3086.2, 0.5, -6800.0),
+}
+
+local Sea3Islands = {
+    ["Port Town"]      = CFrame.new(-275.5, 17.3, 3403.5),
+    ["Hydra Island"]   = CFrame.new(5822.0, 20.0, 3708.0),
+    ["Great Tree"]     = CFrame.new(2370.0, 40.0, 2810.0),
+    ["Floating Turtle"]= CFrame.new(-7998.0, 50.0, 4700.0),
+    ["Castle on Sea"]  = CFrame.new(6098.0, 20.0, -2225.0),
+    ["Haunted Castle"] = CFrame.new(-9512.0, 60.0, 6100.0),
+    ["Sea of Treats"]  = CFrame.new(-1300.0, 20.0, -12000.0),
+    ["Tiki Outpost"]   = CFrame.new(1500.0, 20.0, -12000.0),
+}
+
+local SeaRemotes = {
+    ["🚢 Đi Sea 1 (Main)"]   = "TravelMain",
+    ["🚢 Đi Sea 2 (Dressrosa)"] = "TravelDressrosa",
+    ["🚢 Đi Sea 3 (Zou)"]    = "TravelZou",
+}
+
+local function teleportCF(cf)
     local char = LocalPlayer.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    local targetPos
-    if island:IsA("BasePart") then
-        targetPos = island.Position + Vector3.new(0, island.Size.Y / 2 + 6, 0)
-    elseif island:IsA("Model") then
-        local cf, size = island:GetBoundingBox()
-        targetPos = cf.Position + Vector3.new(0, size.Y / 2 + 6, 0)
-    end
-    if targetPos then
-        root.CFrame = CFrame.new(targetPos)
-        print("[TP] Đã teleport tới:", island.Name)
+    if root then
+        root.CFrame = cf + Vector3.new(0, 5, 0)
     end
 end
 
+local function invokeSea(remoteName)
+    pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local commF = remotes and remotes:FindFirstChild("CommF_")
+        if commF then
+            commF:InvokeServer(remoteName)
+        else
+            game:GetService("ReplicatedStorage").Remotes.CommF_:InvokeServer(remoteName)
+        end
+    end)
+end
+
 -- ========================================================
--- MENU REDZ
+-- MENU REDZ "NGPHU HUB" CÓ SCROLLINGFRAME
 -- ========================================================
 local MenuGui = Instance.new("ScreenGui")
-MenuGui.Name = "RedzDevMenu"
+MenuGui.Name = "NGPHU_HUB_Menu"
 MenuGui.ResetOnSpawn = false
+MenuGui.IgnoreGuiInset = false
 MenuGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
 local OpenBtn = Instance.new("TextButton")
@@ -585,10 +769,10 @@ Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(1, 0)
 local OpenStroke = Instance.new("UIStroke", OpenBtn)
 OpenStroke.Color = Color3.fromRGB(255, 50, 50)
 OpenStroke.Thickness = 2
-OpenStroke.Transparency = 0.2
 
+-- Menu chính (chiều cao giới hạn để vừa màn hình, nội dung bên trong cuộn)
 local Menu = Instance.new("Frame")
-Menu.Size = UDim2.new(0, 280, 0, 540)
+Menu.Size = UDim2.new(0, 280, 0, 440)
 Menu.Position = UDim2.new(0, 16, 0, 220)
 Menu.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
 Menu.BorderSizePixel = 0
@@ -602,7 +786,7 @@ MenuStroke.Thickness = 1.5
 MenuStroke.Transparency = 0.3
 
 local Header = Instance.new("Frame")
-Header.Size = UDim2.new(1, 0, 0, 42)
+Header.Size = UDim2.new(1, 0, 0, 40)
 Header.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
 Header.BorderSizePixel = 0
 Header.Parent = Menu
@@ -612,16 +796,16 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -50, 1, 0)
 Title.Position = UDim2.new(0, 14, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "REDZ • DEV TOOL v2"
+Title.Text = "NGPHU HUB"
 Title.TextColor3 = Color3.fromRGB(255, 80, 80)
-Title.TextSize = 14
+Title.TextSize = 15
 Title.Font = Enum.Font.GothamBold
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = Header
 
 local MinBtn = Instance.new("TextButton")
 MinBtn.Size = UDim2.new(0, 28, 0, 28)
-MinBtn.Position = UDim2.new(1, -34, 0, 7)
+MinBtn.Position = UDim2.new(1, -34, 0, 6)
 MinBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
 MinBtn.Text = "—"
 MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -631,74 +815,115 @@ MinBtn.AutoButtonColor = false
 MinBtn.Parent = Header
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
-local function makeToggle(y, label, default, cb)
+-- ScrollingFrame chứa toàn bộ tính năng
+local Scroll = Instance.new("ScrollingFrame")
+Scroll.Size = UDim2.new(1, -8, 1, -46)
+Scroll.Position = UDim2.new(0, 4, 0, 42)
+Scroll.BackgroundTransparency = 1
+Scroll.BorderSizePixel = 0
+Scroll.ScrollBarThickness = 4
+Scroll.ScrollBarImageColor3 = Color3.fromRGB(255, 80, 80)
+Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+Scroll.Parent = Menu
+
+local Layout = Instance.new("UIListLayout")
+Layout.Padding = UDim.new(0, 6)
+Layout.SortOrder = Enum.SortOrder.LayoutOrder
+Layout.Parent = Scroll
+
+local function addToggle(label, default, callback)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -24, 0, 34)
-    btn.Position = UDim2.new(0, 12, 0, y)
+    btn.Size = UDim2.new(1, -8, 0, 34)
     btn.BackgroundColor3 = default and Color3.fromRGB(0, 170, 100) or Color3.fromRGB(60, 60, 70)
     btn.Text = label .. (default and ": BẬT" or ": TẮT")
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
     btn.TextSize = 12
     btn.Font = Enum.Font.GothamBold
     btn.AutoButtonColor = false
-    btn.Parent = Menu
+    btn.Parent = Scroll
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
     local state = default
     btn.MouseButton1Click:Connect(function()
         state = not state
         btn.Text = label .. (state and ": BẬT" or ": TẮT")
         btn.BackgroundColor3 = state and Color3.fromRGB(0, 170, 100) or Color3.fromRGB(60, 60, 70)
-        if cb then cb(state) end
+        if callback then callback(state) end
     end)
     return btn
 end
 
-makeToggle(52,  "📦 ESP",             Config.ESPEnabled,      function(v) Config.ESPEnabled = v end)
-makeToggle(92,  "🧊 Box ESP",         Config.BoxEnabled,      function(v) Config.BoxEnabled = v end)
-makeToggle(132, "🦴 Skeleton",        Config.SkeletonEnabled, function(v) Config.SkeletonEnabled = v end)
-makeToggle(172, "📏 Snapline",        Config.LineEnabled,     function(v) Config.LineEnabled = v end)
-makeToggle(212, "🏷️ Level + Đảo",     Config.ShowLevel,       function(v) Config.ShowLevel = v end)
-makeToggle(252, "🔢 Lọc 650-750",     Config.LevelFilter,     function(v) Config.LevelFilter = v end)
-makeToggle(292, "🎯 Silent Aim (E)",  Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
-makeToggle(332, "⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
+local function addButton(label, color, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 34)
+    btn.BackgroundColor3 = color
+    btn.Text = label
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 12
+    btn.Font = Enum.Font.GothamBold
+    btn.AutoButtonColor = false
+    btn.Parent = Scroll
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    btn.MouseButton1Click:Connect(callback)
+    return btn
+end
 
--- Hàng FOV
+addToggle("📦 ESP",             Config.ESPEnabled,      function(v) Config.ESPEnabled = v end)
+addToggle("🧊 Box ESP",         Config.BoxEnabled,      function(v) Config.BoxEnabled = v end)
+addToggle("🦴 Skeleton",        Config.SkeletonEnabled, function(v) Config.SkeletonEnabled = v end)
+addToggle("📏 Snapline",        Config.LineEnabled,     function(v) Config.LineEnabled = v end)
+addToggle("🏷️ Level + Đảo",     Config.ShowLevel,       function(v) Config.ShowLevel = v end)
+addToggle("🔢 Lọc 650-750",     Config.LevelFilter,     function(v) Config.LevelFilter = v end)
+addToggle("⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
+addToggle("🎯 Silent Aim (E/Z/X/C/V/F)", Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
+
+-- Nút bắn Silent Aim cho Mobile
+addButton("⚡ BẮN SILENT AIM (MOBILE)", Color3.fromRGB(255, 140, 0), function()
+    silentAimFire()
+end)
+
+-- FOV hiển thị + chỉnh
 local FOVLabel = Instance.new("TextLabel")
-FOVLabel.Size = UDim2.new(1, -24, 0, 22)
-FOVLabel.Position = UDim2.new(0, 12, 0, 376)
+FOVLabel.Size = UDim2.new(1, -8, 0, 22)
 FOVLabel.BackgroundTransparency = 1
 FOVLabel.Text = "FOV: " .. Config.AimbotFOV .. "°"
 FOVLabel.TextColor3 = Color3.fromRGB(255, 200, 80)
 FOVLabel.TextSize = 12
 FOVLabel.Font = Enum.Font.GothamBold
-FOVLabel.Parent = Menu
+FOVLabel.Parent = Scroll
 
 local function updateFOVLabel()
     FOVLabel.Text = "FOV: " .. Config.AimbotFOV .. "°"
 end
 
+local FOVRow = Instance.new("Frame")
+FOVRow.Size = UDim2.new(1, -8, 0, 32)
+FOVRow.BackgroundTransparency = 1
+FOVRow.Parent = Scroll
+
 local FOVMinus = Instance.new("TextButton")
-FOVMinus.Size = UDim2.new(0.5, -16, 0, 32)
-FOVMinus.Position = UDim2.new(0, 12, 0, 402)
+FOVMinus.Size = UDim2.new(0.5, -4, 1, 0)
+FOVMinus.Position = UDim2.new(0, 0, 0, 0)
 FOVMinus.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
 FOVMinus.Text = "−30°"
 FOVMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
 FOVMinus.TextSize = 13
 FOVMinus.Font = Enum.Font.GothamBold
 FOVMinus.AutoButtonColor = false
-FOVMinus.Parent = Menu
+FOVMinus.Parent = FOVRow
 Instance.new("UICorner", FOVMinus).CornerRadius = UDim.new(0, 8)
 
 local FOVPlus = Instance.new("TextButton")
-FOVPlus.Size = UDim2.new(0.5, -16, 0, 32)
-FOVPlus.Position = UDim2.new(0.5, 4, 0, 402)
+FOVPlus.Size = UDim2.new(0.5, -4, 1, 0)
+FOVPlus.Position = UDim2.new(0.5, 4, 0, 0)
 FOVPlus.BackgroundColor3 = Color3.fromRGB(0, 170, 100)
 FOVPlus.Text = "+30°"
 FOVPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
 FOVPlus.TextSize = 13
 FOVPlus.Font = Enum.Font.GothamBold
 FOVPlus.AutoButtonColor = false
-FOVPlus.Parent = Menu
+FOVPlus.Parent = FOVRow
 Instance.new("UICorner", FOVPlus).CornerRadius = UDim.new(0, 8)
 
 FOVMinus.MouseButton1Click:Connect(function()
@@ -711,36 +936,27 @@ FOVPlus.MouseButton1Click:Connect(function()
 end)
 
 -- Nút mở TP Đảo
-local TPOpenBtn = Instance.new("TextButton")
-TPOpenBtn.Size = UDim2.new(1, -24, 0, 34)
-TPOpenBtn.Position = UDim2.new(0, 12, 0, 442)
-TPOpenBtn.BackgroundColor3 = Color3.fromRGB(70, 120, 200)
-TPOpenBtn.Text = "🏝️ TELEPORT ĐẢO"
-TPOpenBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-TPOpenBtn.TextSize = 13
-TPOpenBtn.Font = Enum.Font.GothamBold
-TPOpenBtn.AutoButtonColor = false
-TPOpenBtn.Parent = Menu
-Instance.new("UICorner", TPOpenBtn).CornerRadius = UDim.new(0, 8)
+addButton("🏝️ TELEPORT FULL ĐẢO", Color3.fromRGB(70, 120, 200), function()
+    TPMenu.Visible = not TPMenu.Visible
+end)
 
 local HintLbl = Instance.new("TextLabel")
-HintLbl.Size = UDim2.new(1, -24, 0, 40)
-HintLbl.Position = UDim2.new(0, 12, 0, 482)
+HintLbl.Size = UDim2.new(1, -8, 0, 56)
 HintLbl.BackgroundTransparency = 1
-HintLbl.Text = "💡 Phím E = Silent Aim (không xoay camera)\nFOV 360° = aim mọi hướng về địch gần nhất"
-HintLbl.TextColor3 = Color3.fromRGB(130, 130, 150)
+HintLbl.Text = "💡 Silent Aim: nhấn E/Z/X/C/V/F hoặc nút cam.\nTự quay hướng nhân vật về địch 650-750, KHÔNG xoay camera.\nKéo danh sách lên/xuống để xem thêm."
+HintLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
 HintLbl.TextSize = 11
 HintLbl.Font = Enum.Font.Gotham
 HintLbl.TextWrapped = true
 HintLbl.TextXAlignment = Enum.TextXAlignment.Left
-HintLbl.Parent = Menu
+HintLbl.Parent = Scroll
 
 -- ========================================================
--- TP SUB-MENU
+-- TP SUB-MENU (CŨNG CÓ SCROLL)
 -- ========================================================
 local TPMenu = Instance.new("Frame")
-TPMenu.Size = UDim2.new(0, 220, 0, 400)
-TPMenu.Position = UDim2.new(0, 300, 0, 220)
+TPMenu.Size = UDim2.new(0, 230, 0, 420)
+TPMenu.Position = UDim2.new(0, 306, 0, 220)
 TPMenu.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
 TPMenu.BorderSizePixel = 0
 TPMenu.Visible = false
@@ -755,7 +971,7 @@ local TPHeader = Instance.new("TextLabel")
 TPHeader.Size = UDim2.new(1, 0, 0, 36)
 TPHeader.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
 TPHeader.BorderSizePixel = 0
-TPHeader.Text = "🏝️ CHỌN ĐẢO"
+TPHeader.Text = "🏝️ FULL ĐẢO"
 TPHeader.TextColor3 = Color3.fromRGB(70, 160, 255)
 TPHeader.TextSize = 13
 TPHeader.Font = Enum.Font.GothamBold
@@ -774,55 +990,116 @@ TPCloseBtn.AutoButtonColor = false
 TPCloseBtn.Parent = TPMenu
 Instance.new("UICorner", TPCloseBtn).CornerRadius = UDim.new(0, 6)
 
-local TPList = Instance.new("Frame")
-TPList.Size = UDim2.new(1, -16, 1, -46)
-TPList.Position = UDim2.new(0, 8, 0, 42)
-TPList.BackgroundTransparency = 1
-TPList.Parent = TPMenu
-local TPListLayout = Instance.new("UIListLayout", TPList)
-TPListLayout.Padding = UDim.new(0, 4)
-TPListLayout.SortOrder = Enum.SortOrder.Name
+local TPScroll = Instance.new("ScrollingFrame")
+TPScroll.Size = UDim2.new(1, -8, 1, -44)
+TPScroll.Position = UDim2.new(0, 4, 0, 40)
+TPScroll.BackgroundTransparency = 1
+TPScroll.BorderSizePixel = 0
+TPScroll.ScrollBarThickness = 4
+TPScroll.ScrollBarImageColor3 = Color3.fromRGB(70, 160, 255)
+TPScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+TPScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+TPScroll.Parent = TPMenu
 
-local function refreshTPList()
-    for _, c in ipairs(TPList:GetChildren()) do
-        if c:IsA("TextButton") then c:Destroy() end
+local TPLayout = Instance.new("UIListLayout")
+TPLayout.Padding = UDim.new(0, 4)
+TPLayout.SortOrder = Enum.SortOrder.LayoutOrder
+TPLayout.Parent = TPScroll
+
+local function addTPItem(text, color, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 28)
+    btn.BackgroundColor3 = color
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 12
+    btn.Font = Enum.Font.Gotham
+    btn.AutoButtonColor = false
+    btn.Parent = TPScroll
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    btn.MouseButton1Click:Connect(callback)
+end
+
+local function buildTPList()
+    for _, c in ipairs(TPScroll:GetChildren()) do
+        if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
     end
-    local islands = getIslands()
-    if #islands == 0 then
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, 0, 0, 40)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = "Chưa có folder 'Islands'\ntrong Workspace"
-        lbl.TextColor3 = Color3.fromRGB(200, 100, 100)
-        lbl.TextSize = 11
-        lbl.TextWrapped = true
-        lbl.Parent = TPList
-        return
-    end
-    for _, island in ipairs(islands) do
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, 0, 0, 28)
-        btn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-        btn.Text = island.Name
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        btn.TextSize = 12
-        btn.Font = Enum.Font.Gotham
-        btn.AutoButtonColor = false
-        btn.Parent = TPList
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-        btn.MouseButton1Click:Connect(function()
-            teleportToIsland(island)
+
+    -- Sea remotes
+    for label, remote in pairs(SeaRemotes) do
+        addTPItem(label, Color3.fromRGB(0, 130, 170), function()
+            invokeSea(remote)
         end)
+    end
+
+    -- Sea 1
+    local lbl1 = Instance.new("TextLabel")
+    lbl1.Size = UDim2.new(1, -8, 0, 22)
+    lbl1.BackgroundTransparency = 1
+    lbl1.Text = "── SEA 1 ──"
+    lbl1.TextColor3 = Color3.fromRGB(255, 200, 80)
+    lbl1.TextSize = 11
+    lbl1.Font = Enum.Font.GothamBold
+    lbl1.Parent = TPScroll
+    for name, cf in pairs(Sea1Islands) do
+        addTPItem(name, Color3.fromRGB(45, 45, 55), function() teleportCF(cf) end)
+    end
+
+    -- Sea 2
+    local lbl2 = Instance.new("TextLabel")
+    lbl2.Size = UDim2.new(1, -8, 0, 22)
+    lbl2.BackgroundTransparency = 1
+    lbl2.Text = "── SEA 2 ──"
+    lbl2.TextColor3 = Color3.fromRGB(255, 200, 80)
+    lbl2.TextSize = 11
+    lbl2.Font = Enum.Font.GothamBold
+    lbl2.Parent = TPScroll
+    for name, cf in pairs(Sea2Islands) do
+        addTPItem(name, Color3.fromRGB(45, 45, 55), function() teleportCF(cf) end)
+    end
+
+    -- Sea 3
+    local lbl3 = Instance.new("TextLabel")
+    lbl3.Size = UDim2.new(1, -8, 0, 22)
+    lbl3.BackgroundTransparency = 1
+    lbl3.Text = "── SEA 3 ──"
+    lbl3.TextColor3 = Color3.fromRGB(255, 200, 80)
+    lbl3.TextSize = 11
+    lbl3.Font = Enum.Font.GothamBold
+    lbl3.Parent = TPScroll
+    for name, cf in pairs(Sea3Islands) do
+        addTPItem(name, Color3.fromRGB(45, 45, 55), function() teleportCF(cf) end)
+    end
+
+    -- Workspace.Islands tự quét
+    local folder = Workspace:FindFirstChild(Config.IslandsFolder)
+    if folder and #folder:GetChildren() > 0 then
+        local lblW = Instance.new("TextLabel")
+        lblW.Size = UDim2.new(1, -8, 0, 22)
+        lblW.BackgroundTransparency = 1
+        lblW.Text = "── WORKSPACE ISLANDS ──"
+        lblW.TextColor3 = Color3.fromRGB(120, 255, 180)
+        lblW.TextSize = 11
+        lblW.Font = Enum.Font.GothamBold
+        lblW.Parent = TPScroll
+        for _, island in ipairs(folder:GetChildren()) do
+            if island:IsA("BasePart") or island:IsA("Model") then
+                addTPItem("🏝️ " .. island.Name, Color3.fromRGB(60, 60, 90), function()
+                    local targetPos
+                    if island:IsA("BasePart") then
+                        targetPos = island.Position + Vector3.new(0, island.Size.Y/2 + 6, 0)
+                    else
+                        local cf, size = island:GetBoundingBox()
+                        targetPos = cf.Position + Vector3.new(0, size.Y/2 + 6, 0)
+                    end
+                    teleportCF(CFrame.new(targetPos))
+                end)
+            end
+        end
     end
 end
 
-TPOpenBtn.MouseButton1Click:Connect(function()
-    refreshTPList()
-    TPMenu.Visible = not TPMenu.Visible
-end)
-TPCloseBtn.MouseButton1Click:Connect(function()
-    TPMenu.Visible = false
-end)
+TPCloseBtn.MouseButton1Click:Connect(function() TPMenu.Visible = false end)
 
 -- ========================================================
 -- DRAG
@@ -883,7 +1160,8 @@ OpenBtn.MouseButton1Click:Connect(function()
         if not moved then
             Menu.Visible = not Menu.Visible
             if Menu.Visible then
-                Menu.Position = UDim2.new(0, OpenBtn.Position.X.Offset + 65, 0, OpenBtn.Position.Y.Offset)
+                buildTPList()
+                Menu.Position = UDim2.new(0, OpenBtn.Position.X.Offset + 65, 0, math.max(16, OpenBtn.Position.Y.Offset - 120))
             end
         end
         openStart = nil
@@ -892,8 +1170,9 @@ end)
 
 MinBtn.MouseButton1Click:Connect(function() Menu.Visible = false end)
 
-print("✅ Developer Test Tool v2 đã load!")
-print("   🎯 Silent Aim (E): không xoay camera, aim target gần nhất trong FOV")
-print("   ⭕ FOV Circle: điều chỉnh 10–360° trong menu")
-print("   🏝️ TP Đảo: mở sub-menu, tự liệt kê Workspace.Islands")
-print("   📏 Snapline: nối tâm màn hình → người chơi 650–750")
+print("✅ NGPHU HUB đã load! Bấm 🛠️ để mở menu có thanh cuộn.")
+print("   - Level quét Nivel/Nível/Level + chuỗi dạng '750 (MAX)'")
+print("   - Box ESP chuẩn từ bộ phận cơ thể, IgnoreGuiInset = false")
+print("   - Snapline/Skeleton vẽ bằng trung điểm (không lệch)")
+print("   - Silent Aim: E/Z/X/C/V/F hoặc nút cam trong menu (Mobile)")
+print("   - Teleport FULL ĐẢO: Sea 1, 2, 3 + Workspace.Islands")
