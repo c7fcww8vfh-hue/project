@@ -1,14 +1,14 @@
 --[[
     ========================================================
-    🛠️ NGPHU HUB - FULL FINAL
+    🛠️ NGPHU HUB - FULL ULTIMATE (ESP +2.5x, AIMBOT 360 AUTO, TP LIST, NO CD)
     ========================================================
-    - ESP Box chuẩn, KÉO LÊN khớp đỉnh đầu (fix lệch xuống)
+    - ESP Box kéo lên ~2.5x chiều cao nhân vật (fix lệch xuống)
     - Skeleton R6/R15 chuẩn (vẽ line bằng trung điểm)
-    - Snapline tâm màn hình -> đầu người chơi (Lv 650-750)
-    - FOV Circle chỉnh 10° - 360°
-    - Silent Aim: aim GIỮA THÂN, chọn target gần tâm màn hình → 100% dính
-    - TP Đảo: SEA 1 đúng list (Pirate Starter Island... Middle Town)
-    - No Cooldown: tất cả vũ khí + trái (toggle / phím N)
+    - Snapline tâm màn hình -> đầu người chơi
+    - FOV Circle 10° - 360°
+    - Silent Aim + AUTO AIM 360°: aim GIỮA THÂN, tự xoay hướng khi bấm chiêu
+    - TP Đảo: Sea 1 đúng 15 đảo (Pirate Starter Island... Middle Town)
+    - No Cooldown: tất cả vũ khí + trái
     ========================================================
 ]]
 
@@ -37,6 +37,7 @@ local Config = {
     MaxLevel        = 750,
 
     SilentAimEnabled = true,
+    AutoAim360       = true,     -- 🔥 AUTO AIM MỌI LÚC
     AimbotFOV        = 360,
     AimbotRange      = 2500,
 
@@ -102,18 +103,14 @@ local function getRoot(player)
         or char:FindFirstChild("Torso")
 end
 
--- 🔥 Lấy điểm GIỮA THÂN (aimbot khóa chắc 100%)
+-- 🔥 Điểm giữa thân để aimbot khóa
 local function getAimPoint(player)
     local char = player.Character
     if not char then return nil end
-    local parts = {
-        "UpperTorso", "Torso", "HumanoidRootPart", "LowerTorso", "Head"
-    }
+    local parts = { "UpperTorso", "Torso", "HumanoidRootPart", "LowerTorso", "Head" }
     for _, n in ipairs(parts) do
         local p = char:FindFirstChild(n)
-        if p and p:IsA("BasePart") then
-            return p.Position
-        end
+        if p and p:IsA("BasePart") then return p.Position end
     end
     return nil
 end
@@ -198,7 +195,7 @@ local function getLevel(player)
 end
 
 -- ========================================================
--- ESP BOX (KÉO LÊN KHỚP ĐỈNH ĐẦU)
+-- ESP BOX (+2.5x LÊN ĐỈNH ĐẦU)
 -- ========================================================
 local BODY_PARTS = {
     "Head", "Torso", "UpperTorso", "LowerTorso",
@@ -283,9 +280,9 @@ local function projectBodyBox(char)
 
     if not anyFront then return nil end
 
-    -- 🔥 FIX LỆCH XUỐNG: kéo hộp lên ~14% chiều cao (6-30px)
+    -- 🔥 Kéo lên ~2.5 lần chiều cao nhân vật
     local rawH = maxY - minY
-    local lift = math.clamp(rawH * 0.14, 6, 30)
+    local lift = rawH * 2.5
     minY = minY - lift
     maxY = maxY - lift
 
@@ -596,7 +593,7 @@ local function findBestTarget360()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
             local hum = p.Character:FindFirstChildOfClass("Humanoid")
-            local aimPt = getAimPoint(p)                  -- 🔥 giữa thân
+            local aimPt = getAimPoint(p)
             if hum and hum.Health > 0 and aimPt then
                 local lvl = getLevel(p)
                 local passFilter = true
@@ -622,18 +619,12 @@ local function findBestTarget360()
     return best
 end
 
-local function silentAimFire()
-    if not Config.SilentAimEnabled then return end
-    local target = findBestTarget360()
-    if not target then
-        print("[NGPHU HUB SilentAim] Không có target trong FOV " .. Config.AimbotFOV .. "°")
-        return
-    end
-
+local function aimAtTarget(target)
+    if not target then return end
     local myChar = LocalPlayer.Character
     local myRoot = getRoot(LocalPlayer)
     local targetChar = target.Character
-    local aimPt = getAimPoint(target)                 -- 🔥 giữa thân
+    local aimPt = getAimPoint(target)
     if not myRoot or not aimPt then return end
 
     local savedCamCF = Camera.CFrame
@@ -661,6 +652,34 @@ local function silentAimFire()
     Camera.CFrame = savedCamCF
 end
 
+local function silentAimFire()
+    if not Config.SilentAimEnabled then return end
+    local target = findBestTarget360()
+    if not target then
+        print("[NGPHU HUB SilentAim] Không có target trong FOV " .. Config.AimbotFOV .. "°")
+        return
+    end
+    aimAtTarget(target)
+end
+
+-- 🔥 AUTO AIM 360°: mỗi frame kiểm tra & xoay hướng nếu bật
+RunService.Heartbeat:Connect(function()
+    if Config.AutoAim360 and Config.SilentAimEnabled then
+        local target = findBestTarget360()
+        if target then
+            local myRoot = getRoot(LocalPlayer)
+            local aimPt = getAimPoint(target)
+            if myRoot and aimPt then
+                local savedCamCF = Camera.CFrame
+                local flatPos = Vector3.new(aimPt.X, myRoot.Position.Y, aimPt.Z)
+                myRoot.CFrame = CFrame.lookAt(myRoot.Position, flatPos)
+                Camera.CFrame = savedCamCF
+            end
+        end
+    end
+end)
+
+-- Phím tắt E/Z/X/C/V/F
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.E
@@ -674,6 +693,53 @@ UserInputService.InputBegan:Connect(function(input, gp)
         end
     end
 end)
+
+-- 🔥 HOOK TẤT CẢ NÚT BẤM MOBILE / GUI TRONG GAME -> ĐI QUA AIMBOT 360
+local function hookGuiButtons()
+    local function scanGui(gui)
+        if not gui then return end
+        for _, d in ipairs(gui:GetDescendants()) do
+            if d:IsA("TextButton") or d:IsA("ImageButton") then
+                if not d:GetAttribute("NGPHU_AimHook") then
+                    d:SetAttribute("NGPHU_AimHook", true)
+                    local conn = d.MouseButton1Click:Connect(function()
+                        if Config.SilentAimEnabled then
+                            task.defer(function()
+                                local target = findBestTarget360()
+                                if target then
+                                    aimAtTarget(target)
+                                end
+                            end)
+                        end
+                    end)
+                end
+            end
+        end
+    end
+
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        scanGui(pg)
+        pg.DescendantAdded:Connect(function(d)
+            if d:IsA("TextButton") or d:IsA("ImageButton") then
+                if not d:GetAttribute("NGPHU_AimHook") then
+                    d:SetAttribute("NGPHU_AimHook", true)
+                    d.MouseButton1Click:Connect(function()
+                        if Config.SilentAimEnabled then
+                            task.defer(function()
+                                local target = findBestTarget360()
+                                if target then
+                                    aimAtTarget(target)
+                                end
+                            end)
+                        end
+                    end)
+                end
+            end
+        end)
+    end
+end
+hookGuiButtons()
 
 -- ========================================================
 -- 🔥 NO COOLDOWN (VŨ KHÍ + TRÁI)
@@ -730,6 +796,7 @@ end
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(1)
     hookAllTools()
+    hookGuiButtons()
 end)
 
 task.spawn(function()
@@ -759,7 +826,7 @@ end)
 hookAllTools()
 
 -- ========================================================
--- TELEPORT ĐẢO (SEA 1 THEO LIST BẠN ĐƯA)
+-- TELEPORT ĐẢO (SEA 1 THEO LIST)
 -- ========================================================
 local Sea1Islands = {
     ["Pirate Starter Island"] = CFrame.new(979.8, 16.5, 1429.0),
@@ -956,6 +1023,7 @@ addToggle("🏷️ Level + Đảo",     Config.ShowLevel,       function(v) Conf
 addToggle("🔢 Lọc 650-750",     Config.LevelFilter,     function(v) Config.LevelFilter = v end)
 addToggle("⭕ FOV Circle",       Config.ShowFOVCircle,   function(v) Config.ShowFOVCircle = v end)
 addToggle("🎯 Silent Aim (E/Z/X/C/V/F)", Config.SilentAimEnabled, function(v) Config.SilentAimEnabled = v end)
+addToggle("🤖 AUTO AIM 360°",   Config.AutoAim360,      function(v) Config.AutoAim360 = v end)
 
 addToggle("⚡ KHÔNG HỒI CHIÊU (VŨ KHÍ + TRÁI)", Config.NoCooldownEnabled, function(v)
     Config.NoCooldownEnabled = v
@@ -1030,7 +1098,7 @@ end)
 local HintLbl = Instance.new("TextLabel")
 HintLbl.Size = UDim2.new(1, -8, 0, 66)
 HintLbl.BackgroundTransparency = 1
-HintLbl.Text = "💡 Silent Aim aim GIỮA THÂN, chọn target gần tâm màn hình → 100% dính.\n⚡ NoCooldown: toggle hoặc phím N.\n🏝️ TP Đảo: SEA 1 có đúng list (Pirate Starter Island... Middle Town)."
+HintLbl.Text = "💡 ESP kéo lên +2.5x chiều cao nhân vật.\n⚡ Cảm ứng chiêu Mobile tự đi qua Aimbot 360°.\n🏝️ SEA 1 đúng list 15 đảo (Pirate Starter Island... Middle Town)."
 HintLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
 HintLbl.TextSize = 11
 HintLbl.Font = Enum.Font.Gotham
@@ -1039,7 +1107,7 @@ HintLbl.TextXAlignment = Enum.TextXAlignment.Left
 HintLbl.Parent = Scroll
 
 -- ========================================================
--- TP SUB-MENU (CUỘN + SEA 1 CHỌN TỪNG ĐẢO)
+-- TP SUB-MENU
 -- ========================================================
 local TPMenu = Instance.new("Frame")
 TPMenu.Size = UDim2.new(0, 240, 0, 480)
@@ -1124,15 +1192,11 @@ local function buildTPList()
         if c:IsA("TextButton") or c:IsA("TextLabel") then c:Destroy() end
     end
 
-    -- Đi sea nhanh
     addSectionLabel("── ĐI SEA NHANH ──", Color3.fromRGB(120, 255, 180))
     for label, remote in pairs(SeaRemotes) do
-        addTPItem(label, Color3.fromRGB(0, 130, 170), function()
-            invokeSea(remote)
-        end)
+        addTPItem(label, Color3.fromRGB(0, 130, 170), function() invokeSea(remote) end)
     end
 
-    -- SEA 1: đúng list bạn đưa
     addSectionLabel("── SEA 1 (KÉO CHỌN ĐẢO) ──")
     local sea1Order = {
         "Pirate Starter Island","Marine Starter Island","Jungle","Pirate Village",
@@ -1150,7 +1214,6 @@ local function buildTPList()
         end
     end
 
-    -- SEA 2
     addSectionLabel("── SEA 2 (KÉO CHỌN ĐẢO) ──")
     local sea2Names = {}
     for name, _ in pairs(Sea2Islands) do table.insert(sea2Names, name) end
@@ -1160,7 +1223,6 @@ local function buildTPList()
         addTPItem("🏝️ " .. name, Color3.fromRGB(45, 45, 55), function() teleportCF(cf) end)
     end
 
-    -- SEA 3
     addSectionLabel("── SEA 3 (KÉO CHỌN ĐẢO) ──")
     local sea3Names = {}
     for name, _ in pairs(Sea3Islands) do table.insert(sea3Names, name) end
@@ -1170,7 +1232,6 @@ local function buildTPList()
         addTPItem("🏝️ " .. name, Color3.fromRGB(45, 45, 55), function() teleportCF(cf) end)
     end
 
-    -- Workspace.Islands
     local folder = Workspace:FindFirstChild(Config.IslandsFolder)
     if folder and #folder:GetChildren() > 0 then
         addSectionLabel("── WORKSPACE ISLANDS ──", Color3.fromRGB(120, 255, 180))
@@ -1262,7 +1323,7 @@ end)
 
 MinBtn.MouseButton1Click:Connect(function() Menu.Visible = false end)
 
--- Phím tắt N: NoCooldown
+-- Phím N toggle NoCooldown
 UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.N then
@@ -1272,8 +1333,8 @@ UserInputService.InputBegan:Connect(function(input, gp)
     end
 end)
 
-print("✅ NGPHU HUB FULL FINAL đã load!")
-print("   - ESP kéo lên khớp đỉnh đầu (fix lệch xuống)")
-print("   - Silent Aim aim GIỮA THÂN + chọn target gần tâm màn hình (100% dính)")
-print("   - SEA 1: đúng list 15 đảo (Pirate Starter Island... Middle Town)")
-print("   - NoCooldown: toggle hoặc phím N")
+print("✅ NGPHU HUB FULL ULTIMATE đã load!")
+print("   - ESP kéo lên +2.5x chiều cao nhân vật")
+print("   - Cảm ứng chiêu Mobile tự đi qua Aimbot 360°")
+print("   - AUTO AIM 360° bật/tắt trong menu")
+print("   - SEA 1 đúng list 15 đảo")
