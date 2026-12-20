@@ -1,12 +1,12 @@
 --[[
     ========================================================
-    ♟️ ROCHESS SOLVER v6 (Phát hiện trận qua đồng hồ 5 phút)
+    ♟️ ROCHESS SOLVER v8 (Đồng hồ 5 phút + Quét ChessUI)
     ========================================================
-    - Đọc đồng hồ M:SS (5:00 -> 4:59...) -> trận đã bắt đầu
-    - Chỉ vẽ mũi tên khi đồng hồ đang chạy
-    - Tự nhận diện lật bàn (Trắng/Đen)
-    - Minimax 2 tầng
-    - Anti-Ban + Menu
+    - Đọc đồng hồ 5:00 tại PlayerGui.ChessUI.Root.PlayerBar.Clock.Time
+    - Trận bắt đầu khi đồng hồ giảm từ 5:00
+    - Quét quân trực tiếp từ ChessUI
+    - Chỉ vẽ khi tới lượt mình
+    - Minimax 2 tầng + Anti-Ban
     ========================================================
 ]]
 
@@ -24,27 +24,17 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 -- ========================================================
 local Config = {
     ArrowColor = Color3.fromRGB(80, 255, 170),
-    ArrowTransparency = 0.12,
-    ArrowThickness = 0.06,
-
+    ArrowTransparency = 0.10,
+    ArrowThickness = 0.055,
     ScanInterval = 0.35,
     EngineDepth = 2,
     UseEngine = true,
     ShowHint = true,
     AntiBan = true,
-    ArrowLifetime = 2.5,
+    ArrowLifetime = 3.0,
 
-    -- Vùng bàn cờ theo tỉ lệ màn hình
-    BoardLeft   = 0.055,
-    BoardTop    = 0.165,
-    BoardRight  = 0.945,
-    BoardBottom = 0.618,
-
-    MinPieceSize = 25,
-
-    -- Đồng hồ trận đấu (5 phút)
-    TimerInitialSec = 300,
-    TimerToleranceSec = 15, -- dung sai khi kiểm tra
+    -- Đồng hồ 5 phút
+    TimerInitialSec = 300, -- 5 phút
 
     SuspiciousKeywords = {
         "anticheat", "anti-cheat", "suspicious", "violation",
@@ -56,12 +46,12 @@ local Config = {
 -- 🎨 OVERLAY
 -- ========================================================
 pcall(function()
-    local old = CoreGui:FindFirstChild("RoChessOverlayV6")
+    local old = CoreGui:FindFirstChild("RoChessOverlayV8")
     if old then old:Destroy() end
 end)
 
 local Overlay = Instance.new("ScreenGui")
-Overlay.Name = "RoChessOverlayV6"
+Overlay.Name = "RoChessOverlayV8"
 Overlay.ResetOnSpawn = false
 Overlay.IgnoreGuiInset = true
 Overlay.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -111,160 +101,10 @@ local function createArrow(from2D, to2D)
 end
 
 -- ========================================================
--- 🧰 VIEWPORT + CELL
+-- ⏱️ ĐỌC ĐỒNG HỒ 5 PHÚT
 -- ========================================================
-local function getViewport()
-    local cam = Workspace.CurrentCamera
-    local vp = cam and cam.ViewportSize or Vector2.new(2400, 1080)
-    return vp.X, vp.Y
-end
-
-local function cellCenter(fileIdx, rankIdx, vw, vh)
-    local left   = Config.BoardLeft   * vw
-    local top    = Config.BoardTop    * vh
-    local right  = Config.BoardRight  * vw
-    local bottom = Config.BoardBottom * vh
-    local cw = (right - left) / 8
-    local ch = (bottom - top) / 8
-    local x = left + (fileIdx - 0.5) * cw
-    local y = top  + (rankIdx - 0.5) * ch
-    return x, y, cw, ch
-end
-
--- ========================================================
--- 🎯 NHẬN DIỆN QUÂN
--- ========================================================
-local function detectPieceAt(fileIdx, rankIdx, vw, vh, isFlipped)
-    local cx, cy, cw, ch = cellCenter(fileIdx, rankIdx, vw, vh)
-    local found = nil
-
-    local function scan(parent)
-        if not parent then return end
-        for _, obj in ipairs(parent:GetDescendants()) do
-            if (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and obj.Visible and obj.Image ~= "" then
-                local pos = obj.AbsolutePosition
-                local size = obj.AbsoluteSize
-                if size.X >= Config.MinPieceSize and size.X <= cw * 1.1
-                and size.Y >= Config.MinPieceSize and size.Y <= ch * 1.1 then
-                    local centerX = pos.X + size.X / 2
-                    local centerY = pos.Y + size.Y / 2
-                    if math.abs(centerX - cx) < cw * 0.45
-                    and math.abs(centerY - cy) < ch * 0.45 then
-                        found = {
-                            obj = obj, name = obj.Name,
-                            image = obj.Image, color = obj.ImageColor3,
-                        }
-                        return
-                    end
-                end
-            end
-        end
-    end
-    pcall(function() scan(PlayerGui) end)
-    if found then return found end
-
-    local function scan2(parent)
-        if not parent then return end
-        for _, obj in ipairs(parent:GetDescendants()) do
-            if (obj:IsA("Frame") or obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and obj.Visible then
-                local name = obj.Name:lower()
-                if name:find("piece") or name:find("white") or name:find("black")
-                or name:find("pawn") or name:find("knight") or name:find("rook")
-                or name:find("bishop") or name:find("queen") or name:find("king") then
-                    local pos = obj.AbsolutePosition
-                    local size = obj.AbsoluteSize
-                    local centerX = pos.X + size.X / 2
-                    local centerY = pos.Y + size.Y / 2
-                    if math.abs(centerX - cx) < cw * 0.45
-                    and math.abs(centerY - cy) < ch * 0.45 then
-                        found = {
-                            obj = obj, name = obj.Name,
-                            color = obj.BackgroundColor3,
-                        }
-                        return
-                    end
-                end
-            end
-        end
-    end
-    pcall(function() scan2(PlayerGui) end)
-    return found
-end
-
-local function getPieceKind(piece)
-    if not piece then return nil end
-    local all = ((piece.name or "") .. " " .. (piece.image or "")):lower()
-    if all:find("pawn") or all:find("tot") then return "Pawn" end
-    if all:find("knight") or all:find("ngua") or all:find("horse") then return "Knight" end
-    if all:find("bishop") or all:find("tuong") then return "Bishop" end
-    if all:find("rook") or all:find("xe") then return "Rook" end
-    if all:find("queen") or all:find("hau") then return "Queen" end
-    if all:find("king") or all:find("vua") then return "King" end
-    return nil
-end
-
-local function getPieceColor(piece, rankIdx, isFlipped)
-    if not piece then return nil end
-    local all = ((piece.name or "") .. " " .. (piece.image or "")):lower()
-    if all:find("white") or all:find("light") or all:find("trang") then return true end
-    if all:find("black") or all:find("dark") or all:find("den") then return false end
-
-    if not isFlipped then
-        if rankIdx <= 2 then return true end
-        if rankIdx >= 7 then return false end
-    else
-        if rankIdx >= 7 then return true end
-        if rankIdx <= 2 then return false end
-    end
-
-    if piece.color then
-        local c = piece.color
-        if (c.R + c.G + c.B) / 3 > 0.5 then return true end
-    end
-    return nil
-end
-
-local function scanBoard(vw, vh)
-    local rawFlipTest = 0
-    for f = 1, 8 do
-        local piece = detectPieceAt(f, 8, vw, vh, false)
-        if piece then
-            local s = ((piece.name or "") .. " " .. (piece.image or "")):lower()
-            if s:find("black") or s:find("dark") then
-                rawFlipTest = rawFlipTest + 1
-            end
-        end
-    end
-    local isFlipped = rawFlipTest >= 4
-
-    local board = {}
-    for f = 1, 8 do
-        board[f] = {}
-        for r = 1, 8 do board[f][r] = nil end
-    end
-    local count = 0
-    for f = 1, 8 do
-        for r = 1, 8 do
-            local piece = detectPieceAt(f, r, vw, vh, isFlipped)
-            if piece then
-                local kind = getPieceKind(piece)
-                local isWhite = getPieceColor(piece, r, isFlipped)
-                if kind and isWhite ~= nil then
-                    board[f][r] = { kind = kind, isWhite = isWhite, obj = piece.obj }
-                    count = count + 1
-                end
-            end
-        end
-    end
-    return board, count, isFlipped
-end
-
--- ========================================================
--- ⏱️ ĐỌC ĐỒNG HỒ M:SS
--- ========================================================
-local function parseClockString(txt)
+local function parseClock(txt)
     if not txt then return nil end
-    -- M:SS hoặc MM:SS
     local m, s = txt:match("^(%d+):(%d%d)$")
     if m and s then
         return tonumber(m) * 60 + tonumber(s)
@@ -272,30 +112,178 @@ local function parseClockString(txt)
     return nil
 end
 
--- Tìm tất cả đồng hồ trong PlayerGui
--- Trả về: { { obj = obj, sec = số giây, pos = Vector2 } }
-local function scanClocks()
+local function getMyClock(vh)
+    local chessUi = PlayerGui:FindFirstChild("ChessUI")
+    if not chessUi then return nil, "🔍 Chưa có ChessUI" end
+
+    local root = chessUi:FindFirstChild("Root")
+    if not root then return nil, "🔍 Chưa có Root" end
+
     local clocks = {}
-    local function scan(parent)
-        if not parent then return end
-        for _, obj in ipairs(parent:GetDescendants()) do
-            if obj:IsA("TextLabel") and obj.Visible then
-                local txt = obj.Text
-                if txt then
-                    local sec = parseClockString(txt:match("^%s*(.-)%s*$"))
-                    if sec and sec >= 0 and sec <= 900 then
+    for _, bar in ipairs(root:GetChildren()) do
+        if bar.Name == "PlayerBar" then
+            local clock = bar:FindFirstChild("Clock")
+            if clock then
+                local timeLbl = clock:FindFirstChild("Time")
+                if timeLbl and timeLbl:IsA("TextLabel") then
+                    local sec = parseClock(timeLbl.Text)
+                    if sec then
                         table.insert(clocks, {
-                            obj = obj,
+                            label = timeLbl,
                             sec = sec,
-                            pos = obj.AbsolutePosition,
+                            text = timeLbl.Text,
+                            y = timeLbl.AbsolutePosition.Y,
                         })
                     end
                 end
             end
         end
     end
-    pcall(function() scan(PlayerGui) end)
-    return clocks
+
+    if #clocks == 0 then return nil, "🔍 Không thấy đồng hồ" end
+
+    -- Chọn đồng hồ ở nửa dưới (của bạn)
+    local myClock = clocks[1]
+    for _, c in ipairs(clocks) do
+        if c.y > vh * 0.4 then
+            myClock = c
+            break
+        end
+    end
+    return myClock, nil
+end
+
+-- ========================================================
+-- ♟️ QUÉT BÀN CỜ TRỰC TIẾP TỪ CHESSUI
+-- ========================================================
+-- Cách 1: tìm 64 ô vuông cùng kích thước, sắp xếp thành 8x8
+local function findBoardCells()
+    local chessUi = PlayerGui:FindFirstChild("ChessUI")
+    if not chessUi then return nil end
+
+    -- Quét tất cả các ô vuông (Frame/ImageButton) có kích thước khá bằng nhau
+    local squares = {}
+    for _, obj in ipairs(chessUi:GetDescendants()) do
+        if (obj:IsA("Frame") or obj:IsA("ImageButton") or obj:IsA("TextButton")) and obj.Visible then
+            local s = obj.AbsoluteSize
+            if s.X >= 30 and s.X <= 150 and s.Y >= 30 and s.Y <= 150 then
+                -- Kiểm tra tỉ lệ vuông
+                if math.abs(s.X - s.Y) < 15 then
+                    table.insert(squares, {
+                        obj = obj,
+                        x = obj.AbsolutePosition.X,
+                        y = obj.AbsolutePosition.Y,
+                        w = s.X,
+                        h = s.Y,
+                    })
+                end
+            end
+        end
+    end
+
+    if #squares < 50 then return nil end
+
+    -- Sắp xếp theo Y (hàng), mỗi hàng 8 ô
+    table.sort(squares, function(a, b)
+        if math.abs(a.y - b.y) < 10 then return a.x < b.x end
+        return a.y < b.y
+    end)
+
+    -- Chia thành 8 hàng (mỗi hàng 8 ô)
+    local rows = {}
+    for i = 1, #squares, 8 do
+        local row = {}
+        for j = i, math.min(i + 7, #squares) do
+            table.insert(row, squares[j])
+        end
+        if #row == 8 then table.insert(rows, row) end
+    end
+
+    if #rows < 8 then return nil end
+
+    return rows  -- rows[rank][file] = { obj, x, y, w, h }
+end
+
+-- Nhận diện quân trong 1 ô
+local function detectPieceInCell(cell)
+    local obj = cell.obj
+    -- Tìm ImageLabel/ImageButton con
+    for _, child in ipairs(obj:GetDescendants()) do
+        if (child:IsA("ImageLabel") or child:IsA("ImageButton")) and child.Visible and child.Image ~= "" then
+            local s = child.AbsoluteSize
+            if s.X >= 20 and s.X <= 140 then
+                local all = (child.Name .. " " .. child.Image):lower()
+                local kind = nil
+                if all:find("pawn") then kind = "Pawn"
+                elseif all:find("knight") or all:find("horse") then kind = "Knight"
+                elseif all:find("bishop") then kind = "Bishop"
+                elseif all:find("rook") then kind = "Rook"
+                elseif all:find("queen") then kind = "Queen"
+                elseif all:find("king") then kind = "King" end
+                if kind then
+                    local isWhite = all:find("white") ~= nil or all:find("light") ~= nil
+                    if not isWhite and not all:find("black") and not all:find("dark") then
+                        -- Dựa vào màu ảnh
+                        local c = child.ImageColor3
+                        isWhite = (c.R + c.G + c.B) / 3 > 0.5
+                    end
+                    return {
+                        kind = kind,
+                        isWhite = isWhite,
+                        obj = child,
+                    }
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Quét toàn bộ bàn
+local function scanBoardFromUI()
+    local rows = findBoardCells()
+    if not rows then return nil, 0, false end
+
+    local board = {}
+    for f = 1, 8 do
+        board[f] = {}
+        for r = 1, 8 do board[f][r] = nil end
+    end
+
+    local count = 0
+    local whiteCount, blackCount = 0, 0
+
+    -- rows[1] là hàng trên cùng (rank 8 theo màn hình), rows[8] là dưới cùng (rank 1)
+    for r = 1, 8 do
+        for f = 1, 8 do
+            local cell = rows[r][f]
+            if cell then
+                local piece = detectPieceInCell(cell)
+                if piece then
+                    board[f][9 - r] = {   -- rank: hàng dưới cùng (r=8) -> rank 1
+                        kind = piece.kind,
+                        isWhite = piece.isWhite,
+                        obj = piece.obj,
+                        cx = cell.x + cell.w / 2,
+                        cy = cell.y + cell.h / 2,
+                    }
+                    count = count + 1
+                    if piece.isWhite then whiteCount = whiteCount + 1
+                    else blackCount = blackCount + 1 end
+                end
+            end
+        end
+    end
+
+    -- Phát hiện bàn cờ lật: nếu hàng dưới cùng (r=8) có nhiều quân Đen -> bạn cầm Đen
+    local bottomBlack = 0
+    for f = 1, 8 do
+        local c = board[f][1]  -- rank 1 = dưới cùng
+        if c and not c.isWhite then bottomBlack = bottomBlack + 1 end
+    end
+    local isFlipped = bottomBlack >= 4
+
+    return board, count, isFlipped
 end
 
 -- ========================================================
@@ -453,14 +441,14 @@ end
 -- 🎨 MENU
 -- ========================================================
 pcall(function()
-    local old=CoreGui:FindFirstChild("RoChessMenuV6")
+    local old=CoreGui:FindFirstChild("RoChessMenuV8")
     if old then old:Destroy() end
-    local old2=PlayerGui:FindFirstChild("RoChessMenuV6")
+    local old2=PlayerGui:FindFirstChild("RoChessMenuV8")
     if old2 then old2:Destroy() end
 end)
 
 local MenuGui=Instance.new("ScreenGui")
-MenuGui.Name="RoChessMenuV6"
+MenuGui.Name="RoChessMenuV8"
 MenuGui.ResetOnSpawn=false
 MenuGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 local ok2=pcall(function() MenuGui.Parent=CoreGui end)
@@ -481,7 +469,7 @@ local OS=Instance.new("UIStroke",OpenBtn)
 OS.Color=Color3.fromRGB(80,255,170); OS.Thickness=2
 
 local Menu=Instance.new("Frame")
-Menu.Size=UDim2.new(0,280,0,380)
+Menu.Size=UDim2.new(0,280,0,360)
 Menu.Position=UDim2.new(0,16,0,220)
 Menu.BackgroundColor3=Color3.fromRGB(15,15,18)
 Menu.BorderSizePixel=0
@@ -503,9 +491,9 @@ local Title=Instance.new("TextLabel")
 Title.Size=UDim2.new(1,-50,1,0)
 Title.Position=UDim2.new(0,14,0,0)
 Title.BackgroundTransparency=1
-Title.Text="ROCHESS SOLVER v6"
+Title.Text="ROCHESS SOLVER v8 (5 phút)"
 Title.TextColor3=Color3.fromRGB(80,255,170)
-Title.TextSize=14
+Title.TextSize=13
 Title.Font=Enum.Font.GothamBold
 Title.TextXAlignment=Enum.TextXAlignment.Left
 Title.Parent=Header
@@ -562,7 +550,7 @@ local Status=Instance.new("TextLabel")
 Status.Size=UDim2.new(1,-24,0,120)
 Status.Position=UDim2.new(0,12,0,184)
 Status.BackgroundTransparency=1
-Status.Text="Chờ trận..."
+Status.Text="Chờ trận (5:00)..."
 Status.TextColor3=Color3.fromRGB(180,180,200)
 Status.TextSize=11
 Status.Font=Enum.Font.Gotham
@@ -679,177 +667,141 @@ end
 -- ========================================================
 -- 🚀 LOOP
 -- ========================================================
-local lastScan = 0
-local lastBoardHash = ""
-local lastArrowTime = 0
-local myTurnActive = false
-local lastMoveKey = ""
-local detectedMyColor = "white"
-local detectedFlipped = false
-
--- Timer tracking
-local lastClockSec = nil
-local clockRunning = false
-local matchStartedAt = 0
+local lastScan=0
+local lastBoardHash=""
+local lastArrowTime=0
+local lastMoveKey=""
+local lastClockSec=nil
+local clockRunning=false
 
 local function boardHash(board)
-    local parts = {}
-    for f=1,8 do
-        for r=1,8 do
-            local c = board[f][r]
-            if c then
-                table.insert(parts, string.format("%d%d%s%s",
-                    f, r, c.kind, c.isWhite and "W" or "B"))
-            end
-        end
-    end
-    return table.concat(parts, "|")
-end
-
--- Xác định trận đã bắt đầu chưa: kiểm tra đồng hồ
--- Trả về (started, displayText)
-local function checkMatchStarted()
-    local clocks = scanClocks()
-    if #clocks == 0 then
-        return false, "🔍 Không thấy đồng hồ"
-    end
-
-    -- Chọn đồng hồ của mình (của người chơi) - đồng hồ có giá trị thấp nhất HOẶC ở gần đáy màn hình
-    -- Theo ảnh: 4:51 ở trên (đối thủ) - 4:40 ở dưới (mình)
-    -- Đơn giản: chọn đồng hồ ở nửa dưới (y > 0.5 * vh)
-    local vw, vh = getViewport()
-    local myClock = nil
-    for _, c in ipairs(clocks) do
-        if c.pos.Y > vh * 0.5 then
-            if not myClock or c.sec < myClock.sec then
-                myClock = c
-            end
-        end
-    end
-    if not myClock then
-        -- fallback: lấy đồng hồ đầu tiên
-        myClock = clocks[1]
-    end
-
-    local sec = myClock.sec
-    local m = math.floor(sec / 60)
-    local s = sec % 60
-    local display = string.format("%d:%02d", m, s)
-
-    -- So sánh với lần trước để biết đồng hồ đang chạy
-    if lastClockSec == nil then
-        lastClockSec = sec
-        return false, "⏱️ Chờ đồng hồ chạy ("..display..")"
-    end
-
-    if sec < lastClockSec then
-        -- Đang giảm -> trận đã bắt đầu
-        clockRunning = true
-        lastClockSec = sec
-        if matchStartedAt == 0 then matchStartedAt = tick() end
-        return true, "▶️ Trận đang diễn ra ("..display..")"
-    elseif sec > lastClockSec then
-        -- Tăng -> reset ván mới
-        clockRunning = false
-        lastClockSec = sec
-        matchStartedAt = 0
-        return false, "🔄 Ván mới ("..display..")"
-    end
-    lastClockSec = sec
-    return clockRunning, "⏸️ Đồng hồ chưa chạy ("..display..")"
+    local parts={}
+    for f=1,8 do for r=1,8 do
+        local c=board[f][r]
+        if c then table.insert(parts, string.format("%d%d%s%s",f,r,c.kind,c.isWhite and "W" or "B")) end
+    end end
+    return table.concat(parts,"|")
 end
 
 local function update()
-    local now = tick()
-    if now - lastScan < (Config.ScanInterval + (math.random()*0.3-0.15)) then return end
-    lastScan = now
+    local now=tick()
+    if now-lastScan < (Config.ScanInterval + (math.random()*0.3-0.15)) then return end
+    lastScan=now
 
     if Config.AntiBan and checkSuspicious() then
         clearArrows()
-        Status.Text = "⚠️ Phát hiện từ khoá đáng ngờ"
+        Status.Text="⚠️ Phát hiện từ khoá đáng ngờ"
         return
     end
 
-    if lastArrowTime > 0 and now - lastArrowTime > Config.ArrowLifetime then
+    if lastArrowTime>0 and now-lastArrowTime>Config.ArrowLifetime then
         clearArrows()
-        lastArrowTime = 0
+        lastArrowTime=0
     end
 
-    -- 1. Kiểm tra đồng hồ trận đấu
-    local started, timerText = checkMatchStarted()
+    -- 1. Đồng hồ 5 phút
+    local vw,vh=getViewport()
+    local myClock,clockErr=getMyClock(vh)
 
-    -- 2. Quét bàn cờ
-    local vw, vh = getViewport()
-    local board, count, isFlipped = scanBoard(vw, vh)
-
-    detectedFlipped = isFlipped
-    detectedMyColor = isFlipped and "black" or "white"
-
-    -- 3. Nếu trận chưa bắt đầu -> không vẽ gì
-    if not started then
+    if not myClock then
         clearArrows()
-        Status.Text = timerText .. "\nQuân: " .. count
-        lastBoardHash = ""
-        myTurnActive = false
+        Status.Text=clockErr or "⏱️ Chưa có đồng hồ"
         return
     end
 
-    -- 4. Đã bắt đầu -> kiểm tra quân
-    if count < 4 then
+    local sec=myClock.sec
+    local display=string.format("%d:%02d",math.floor(sec/60),sec%60)
+
+    -- Trận bắt đầu khi đồng hồ giảm lần đầu
+    if lastClockSec==nil then
+        lastClockSec=sec
+        Status.Text="⏱️ Chờ trận... ("..display..")"
+        return
+    end
+
+    if sec < lastClockSec then
+        clockRunning=true
+    elseif sec > lastClockSec then
+        clockRunning=false
+        lastBoardHash=""
+    end
+    lastClockSec=sec
+
+    if not clockRunning then
         clearArrows()
-        Status.Text = timerText .. "\n⚠️ Không thấy quân"
+        Status.Text="⏸️ Chưa bắt đầu ("..display..")"
         return
     end
 
-    -- 5. Phát hiện nước đi mới
-    local curHash = boardHash(board)
-    if curHash ~= lastBoardHash then
-        myTurnActive = true
-        lastBoardHash = curHash
-    end
-
-    if not myTurnActive then
-        Status.Text = timerText .. "\n⏳ Chờ tới lượt..."
+    -- 2. Quét bàn cờ từ ChessUI
+    local board,count,isFlipped=scanBoardFromUI()
+    if not board or count<4 then
+        clearArrows()
+        Status.Text="⏱️ "..display.." | ⚠️ Quét bàn: "..count.." quân"
         return
     end
 
-    -- 6. Tính nước đi tốt nhất
-    local now2 = tick()
-    if lastArrowTime > 0 and now2 - lastArrowTime < 0.5 then return end
+    local myColor = isFlipped and "black" or "white"
 
-    local move, score
+    -- 3. Bàn cờ thay đổi -> có nước đi mới
+    local curHash=boardHash(board)
+    if curHash==lastBoardHash then
+        Status.Text=string.format("⏱️ %s | ⏳ Chờ tới lượt...",display)
+        return
+    end
+    lastBoardHash=curHash
+
+    -- 4. Engine chọn nước
+    local move,score
     if Config.UseEngine then
-        move, score = bestMove(cloneBoard(board), detectedMyColor, Config.EngineDepth)
+        move,score=bestMove(cloneBoard(board), myColor, Config.EngineDepth)
     end
-
     if not move then
         clearArrows()
-        Status.Text = timerText .. "\n⚠️ Không có nước"
+        Status.Text="⏱️ "..display.." | ⚠️ Không có nước"
         return
     end
 
-    -- 7. Vẽ mũi tên
-    local fromX, fromY = cellCenter(move.f1, move.r1, vw, vh)
-    local toX, toY = cellCenter(move.f2, move.r2, vw, vh)
-    local key = string.format("%d%d-%d%d", move.f1, move.r1, move.f2, move.r2)
+    -- 5. Lấy tọa độ 2D của 2 ô từ board (đã lưu cx, cy khi quét)
+    local fromCell=board[move.f1][move.r1]
+    local toCell=board[move.f2][move.r2]
+    local fromX,fromY,toX,toY
+    if fromCell then fromX,fromY=fromCell.cx,fromCell.cy end
+    if toCell then toX,toY=toCell.cx,toCell.cy end
 
-    Status.Text = timerText .. string.format("\n✅ %s%d → %s%d (%.2f)",
-        string.char(64+move.f1), move.r1,
-        string.char(64+move.f2), move.r2,
+    -- Nếu ô đích trống -> dùng tọa độ lưới suy ra
+    local rows=findBoardCells()
+    if rows and (not fromX or not toX) then
+        local cellF=rows[9-move.r1] and rows[9-move.r1][move.f1]
+        local cellT=rows[9-move.r2] and rows[9-move.r2][move.f2]
+        if cellF then fromX,fromY=cellF.x+cellF.w/2, cellF.y+cellF.h/2 end
+        if cellT then toX,toY=cellT.x+cellT.w/2, cellT.y+cellT.h/2 end
+    end
+
+    if not fromX or not toX then
+        clearArrows()
+        Status.Text="⚠️ Không tính được tọa độ ô"
+        return
+    end
+
+    local key=string.format("%d%d-%d%d",move.f1,move.r1,move.f2,move.r2)
+    Status.Text=string.format("⏱️ %s\n✅ %s%d → %s%d (%.2f)",
+        display,
+        string.char(64+move.f1),move.r1,
+        string.char(64+move.f2),move.r2,
         score or 0)
 
-    if key == lastMoveKey and lastArrowTime > 0 then return end
-    lastMoveKey = key
-    lastArrowTime = now
+    if key==lastMoveKey and lastArrowTime>0 then return end
+    lastMoveKey=key
+    lastArrowTime=now
 
     clearArrows()
     if not Config.ShowHint then return end
-
-    createArrow(Vector2.new(fromX, fromY), Vector2.new(toX, toY))
+    createArrow(Vector2.new(fromX,fromY), Vector2.new(toX,toY))
 end
 
 RunService.RenderStepped:Connect(function()
     pcall(update)
 end)
 
-print("✅ RoChess Solver v6 đã load! Đồng hồ 5 phút chạy -> tự vẽ mũi tên.")
+print("✅ RoChess Solver v8 (5 phút) đã load!")
