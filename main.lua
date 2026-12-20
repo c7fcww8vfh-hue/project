@@ -1,349 +1,608 @@
 --[[
     ========================================================
-    ⚔️ PROJETO REMASTERIZADO - FULL SCRIPT (Aimbot + ESP + Teleport)
+    🛠️ DEVELOPER TEST TOOL (Roblox Studio LocalScript)
     ========================================================
-    - Aimbot 360° (FOV toàn màn hình, tự động ngắm mục tiêu gần nhất)
-    - ESP Player (vẽ khung, tên, máu, khoảng cách)
-    - Teleport All Đảo (dùng CommF_ cho các đảo chính, tọa độ CFrame cho đảo nhỏ)
+    - ESP hộp chuẩn (8 góc OBB từ GetBoundingBox)
+    - Skeleton ESP (R6 / R15)
+    - Hiển thị Level (leaderstats.Level) + Đảo (Workspace.Islands)
+    - Lọc Level 650 - 750
+    - Aimbot 360° test camera (phím Q)
+    - Menu Redz kéo thả, hỗ trợ mobile
     ========================================================
 ]]
 
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-local RunService = game:GetService("RunService")
+local Players          = game:GetService("Players")
+local Workspace        = game:GetService("Workspace")
+local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local CoreGui = game:GetService("CoreGui")
-local Camera = Workspace.CurrentCamera
+
 local LocalPlayer = Players.LocalPlayer
+local Camera      = Workspace.CurrentCamera
 
 -- ========================================================
--- ⚙️ CẤU HÌNH CHUNG
+-- CONFIG
 -- ========================================================
 local Config = {
-    -- Aimbot
-    AimbotEnabled = false,
-    AimbotKey = Enum.KeyCode.Q,
-    AimbotFOV = 360,             -- 360 độ = toàn màn hình
-    AimbotRange = 5000,          -- tầm xa tối đa
-    AimbotPart = "Head",         -- bộ phận ngắm (Head / HumanoidRootPart)
-    TeamCheck = false,           -- bỏ qua đồng đội
+    ESPEnabled      = true,
+    BoxEnabled      = true,
+    SkeletonEnabled = true,
+    ShowLevel       = true,
+    ShowIsland      = true,
+    LevelFilter     = true,
+    MinLevel        = 650,
+    MaxLevel        = 750,
 
-    -- ESP
-    ESPEnabled = true,
-    ESPColor = Color3.fromRGB(0, 255, 127),
-    ESPTextColor = Color3.fromRGB(255, 255, 255),
+    ColorBox        = Color3.fromRGB(255, 60, 60),
+    ColorAlly       = Color3.fromRGB(70, 255, 160),
+    ColorSkeleton   = Color3.fromRGB(255, 255, 255),
+    ColorText       = Color3.fromRGB(255, 255, 255),
 
-    -- Teleport
-    TPList = {
-        ["Sea 1 (Main)"] = {type = "remote", remote = "TravelMain"},
-        ["Sea 2 (Dressrosa)"] = {type = "remote", remote = "TravelDressrosa"},
-        ["Sea 3 (Zou)"] = {type = "remote", remote = "TravelZou"},
+    AimbotEnabled   = false,
+    AimbotRange     = 2500,
+    AimbotSmooth    = 0.2, -- 0 = snap, 1 = chậm
+    AimbotKey       = Enum.KeyCode.Q,
 
-        -- Các đảo (tọa độ CFrame từ script cộng đồng)
-        ["WindMill"] = {type = "cframe", cf = CFrame.new(979.8, 16.5, 1429.0)},
-        ["Marine"] = {type = "cframe", cf = CFrame.new(-2566.4, 6.9, 2045.3)},
-        ["Middle Town"] = {type = "cframe", cf = CFrame.new(-690.3, 15.1, 1582.2)},
-        ["Jungle"] = {type = "cframe", cf = CFrame.new(-1612.8, 36.9, 149.1)},
-        ["Pirate Village"] = {type = "cframe", cf = CFrame.new(-1181.3, 4.8, 3803.5)},
-        ["Desert"] = {type = "cframe", cf = CFrame.new(-1181.3, 4.8, 3803.5)}, -- ví dụ
-        ["Snow Island"] = {type = "cframe", cf = CFrame.new(753.1, 408.2, -5274.6)},
-        ["Shank Room"] = {type = "cframe", cf = CFrame.new(-3032.8, 317.9, -10075.4)},
-        -- Bạn có thể thêm các đảo khác từ danh sách trong script gốc
-    },
+    IslandsFolder   = "Islands",
 }
 
 -- ========================================================
--- 🛠️ HÀM TIỆN ÍCH
+-- OVERLAY
 -- ========================================================
-local function getCharacter(player)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "DeveloperTestOverlay"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local ESPContainer = Instance.new("Frame")
+ESPContainer.Size = UDim2.new(1, 0, 1, 0)
+ESPContainer.BackgroundTransparency = 1
+ESPContainer.Parent = ScreenGui
+
+-- ========================================================
+-- HELPERS
+-- ========================================================
+local function getChar(player)
     return player.Character
 end
 
 local function getRoot(player)
-    local char = getCharacter(player)
-    return char and char:FindFirstChild("HumanoidRootPart")
+    local char = getChar(player)
+    if not char then return nil end
+    return char:FindFirstChild("HumanoidRootPart")
+        or char:FindFirstChild("UpperTorso")
+        or char:FindFirstChild("Torso")
 end
 
-local function isAlive(player)
-    local char = getCharacter(player)
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    return hum and hum.Health > 0
+local function getLevel(player)
+    local ls = player:FindFirstChild("leaderstats")
+    if ls then
+        local lvl = ls:FindFirstChild("Level") or ls:FindFirstChild("Levels")
+        if lvl then return tonumber(lvl.Value) or 0 end
+    end
+    return 0
 end
 
--- ========================================================
--- 🎯 AIMBOT 360°
--- ========================================================
-local function getBestTarget()
-    if not Config.AimbotEnabled then return nil end
-    local localRoot = getRoot(LocalPlayer)
-    if not localRoot then return nil end
+local function getIslandName(player)
+    if not Config.ShowIsland then return "" end
+    local root = getRoot(player)
+    if not root then return "" end
 
-    local bestTarget = nil
-    local bestScore = math.huge
-    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local folder = Workspace:FindFirstChild(Config.IslandsFolder)
+    if not folder then return "" end
 
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and isAlive(player) then
-            local root = getRoot(player)
-            if root then
-                local dist = (root.Position - localRoot.Position).Magnitude
-                if dist <= Config.AimbotRange then
-                    -- Kiểm tra FOV: 360 độ = luôn hợp lệ
-                    local screenPos, onScreen = Camera:WorldToViewportPoint(root.Position)
-                    if Config.AimbotFOV >= 360 or onScreen then
-                        local score = dist
-                        -- Ưu tiên mục tiêu gần tâm màn hình nếu FOV < 360
-                        if Config.AimbotFOV < 360 and onScreen then
-                            score = (screenPos - screenCenter).Magnitude
-                        end
-                        if score < bestScore then
-                            bestScore = score
-                            bestTarget = player
-                        end
-                    end
-                end
+    for _, island in ipairs(folder:GetChildren()) do
+        if island:IsA("BasePart") then
+            local lp = island.CFrame:PointToObjectSpace(root.Position)
+            local half = island.Size / 2
+            if math.abs(lp.X) <= half.X + 20
+            and math.abs(lp.Y) <= half.Y + 30
+            and math.abs(lp.Z) <= half.Z + 20 then
+                return island.Name
+            end
+        elseif island:IsA("Model") then
+            local cf, size = island:GetBoundingBox()
+            local lp = cf:PointToObjectSpace(root.Position)
+            local half = size / 2
+            if math.abs(lp.X) <= half.X + 20
+            and math.abs(lp.Y) <= half.Y + 30
+            and math.abs(lp.Z) <= half.Z + 20 then
+                return island.Name
             end
         end
     end
-    return bestTarget
+    return ""
 end
 
-local function aimAt(target)
-    if not target then return end
-    local aimPart = target.Character and target.Character:FindFirstChild(Config.AimbotPart)
-    if not aimPart then return end
-    local targetPos = aimPart.Position
-    Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, targetPos)
-end
+-- 8 góc OBB
+local function projectBoundingBox(model)
+    local cf, size = model:GetBoundingBox()
+    local hx, hy, hz = size.X / 2, size.Y / 2, size.Z / 2
 
--- Vòng lặp aimbot (chỉ hoạt động khi bật)
-RunService.RenderStepped:Connect(function()
-    if Config.AimbotEnabled then
-        local target = getBestTarget()
-        if target then
-            aimAt(target)
+    local corners = {
+        cf * Vector3.new(-hx, -hy, -hz),
+        cf * Vector3.new( hx, -hy, -hz),
+        cf * Vector3.new(-hx,  hy, -hz),
+        cf * Vector3.new( hx,  hy, -hz),
+        cf * Vector3.new(-hx, -hy,  hz),
+        cf * Vector3.new( hx, -hy,  hz),
+        cf * Vector3.new(-hx,  hy,  hz),
+        cf * Vector3.new( hx,  hy,  hz),
+    }
+
+    local minX, minY = math.huge, math.huge
+    local maxX, maxY = -math.huge, -math.huge
+    local anyOn = false
+
+    for _, c in ipairs(corners) do
+        local sp, on = Camera:WorldToViewportPoint(c)
+        if on then
+            anyOn = true
+            if sp.X < minX then minX = sp.X end
+            if sp.Y < minY then minY = sp.Y end
+            if sp.X > maxX then maxX = sp.X end
+            if sp.Y > maxY then maxY = sp.Y end
         end
     end
-end)
 
--- Bật/tắt aimbot bằng phím Q
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    if input.KeyCode == Config.AimbotKey then
-        Config.AimbotEnabled = not Config.AimbotEnabled
-        print("[Projeto] Aimbot:", Config.AimbotEnabled and "ON" or "OFF")
+    if not anyOn then return nil end
+    return minX, minY, maxX, maxY
+end
+
+-- Skeleton joints
+local function getSkeletonPairs(char)
+    local bonePairs = {}
+    local function add(a, b)
+        local pa = char:FindFirstChild(a)
+        local pb = char:FindFirstChild(b)
+        if pa and pb and pa:IsA("BasePart") and pb:IsA("BasePart") then
+            table.insert(bonePairs, { pa, pb })
+        end
     end
-end)
+
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.RigType == Enum.HumanoidRigType.R6 then
+        add("Head", "Torso")
+        add("Torso", "Left Arm")
+        add("Torso", "Right Arm")
+        add("Torso", "Left Leg")
+        add("Torso", "Right Leg")
+        add("Left Arm", "Left Leg")
+        add("Right Arm", "Right Leg")
+    else
+        add("Head", "UpperTorso")
+        add("UpperTorso", "LowerTorso")
+        add("UpperTorso", "LeftUpperArm")
+        add("LeftUpperArm", "LeftLowerArm")
+        add("LeftLowerArm", "LeftHand")
+        add("UpperTorso", "RightUpperArm")
+        add("RightUpperArm", "RightLowerArm")
+        add("RightLowerArm", "RightHand")
+        add("LowerTorso", "LeftUpperLeg")
+        add("LeftUpperLeg", "LeftLowerLeg")
+        add("LeftLowerLeg", "LeftFoot")
+        add("LowerTorso", "RightUpperLeg")
+        add("RightUpperLeg", "RightLowerLeg")
+        add("RightLowerLeg", "RightFoot")
+    end
+
+    return bonePairs
+end
+
+local function drawLine(parent, p1, p2, color)
+    local dir = p2 - p1
+    local len = dir.Magnitude
+    if len < 1 then return end
+    local angle = math.deg(math.atan2(dir.Y, dir.X))
+
+    local line = Instance.new("Frame")
+    line.AnchorPoint = Vector2.new(0, 0.5)
+    line.Size = UDim2.new(0, len, 0, 1.5)
+    line.Position = UDim2.new(0, p1.X, 0, p1.Y)
+    line.BackgroundColor3 = color
+    line.BorderSizePixel = 0
+    line.Rotation = angle
+    line.ZIndex = 4
+    line.Parent = parent
+end
 
 -- ========================================================
--- 👁️ ESP PLAYER (vẽ khung + tên + máu)
+-- ESP OBJECTS
 -- ========================================================
-local ESPGui = Instance.new("ScreenGui")
-ESPGui.Name = "ProjetoESP"
-ESPGui.ResetOnSpawn = false
-ESPGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-pcall(function() ESPGui.Parent = CoreGui end)
-if not ESPGui.Parent then pcall(function() ESPGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
-
 local ESPObjects = {}
 
 local function createESP(player)
     local box = Instance.new("Frame")
-    box.Name = "ESP_" .. player.Name
+    box.Name = "Box"
     box.BackgroundTransparency = 1
     box.BorderSizePixel = 0
-    box.Visible = false
-    box.Parent = ESPGui
+    box.ZIndex = 5
+    box.Parent = ESPContainer
 
-    local outline = Instance.new("UIStroke", box)
-    outline.Color = Config.ESPColor
-    outline.Thickness = 1.5
-    outline.Transparency = 0.2
+    local stroke = Instance.new("UIStroke", box)
+    stroke.Color = Config.ColorBox
+    stroke.Thickness = 1.5
+    stroke.Transparency = 0.15
 
-    local nameLabel = Instance.new("TextLabel")
-    nameLabel.Name = "Name"
-    nameLabel.BackgroundTransparency = 1
-    nameLabel.TextColor3 = Config.ESPTextColor
-    nameLabel.TextSize = 13
-    nameLabel.Font = Enum.Font.GothamBold
-    nameLabel.Text = player.Name
-    nameLabel.Parent = box
+    local nameLbl = Instance.new("TextLabel")
+    nameLbl.BackgroundTransparency = 1
+    nameLbl.TextColor3 = Config.ColorText
+    nameLbl.TextSize = 13
+    nameLbl.Font = Enum.Font.GothamBold
+    nameLbl.TextXAlignment = Enum.TextXAlignment.Center
+    nameLbl.ZIndex = 6
+    nameLbl.Parent = box
 
-    local healthBar = Instance.new("Frame")
-    healthBar.Name = "HealthBar"
-    healthBar.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
-    healthBar.BorderSizePixel = 0
-    healthBar.Parent = box
+    local infoLbl = Instance.new("TextLabel")
+    infoLbl.BackgroundTransparency = 1
+    infoLbl.TextColor3 = Color3.fromRGB(200, 200, 210)
+    infoLbl.TextSize = 11
+    infoLbl.Font = Enum.Font.Gotham
+    infoLbl.TextXAlignment = Enum.TextXAlignment.Center
+    infoLbl.ZIndex = 6
+    infoLbl.Parent = box
 
     local healthBg = Instance.new("Frame")
-    healthBg.Name = "HealthBg"
-    healthBg.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    healthBg.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
     healthBg.BorderSizePixel = 0
+    healthBg.ZIndex = 5
     healthBg.Parent = box
 
-    local distLabel = Instance.new("TextLabel")
-    distLabel.Name = "Distance"
-    distLabel.BackgroundTransparency = 1
-    distLabel.TextColor3 = Config.ESPTextColor
-    distLabel.TextSize = 11
-    distLabel.Font = Enum.Font.Gotham
-    distLabel.Parent = box
+    local healthBar = Instance.new("Frame")
+    healthBar.BackgroundColor3 = Config.ColorAlly
+    healthBar.BorderSizePixel = 0
+    healthBar.ZIndex = 6
+    healthBar.Parent = box
+
+    local skeleton = Instance.new("Frame")
+    skeleton.Size = UDim2.new(1, 0, 1, 0)
+    skeleton.BackgroundTransparency = 1
+    skeleton.ZIndex = 4
+    skeleton.Parent = ESPContainer
 
     ESPObjects[player] = {
         box = box,
-        nameLabel = nameLabel,
-        healthBar = healthBar,
+        stroke = stroke,
+        nameLbl = nameLbl,
+        infoLbl = infoLbl,
         healthBg = healthBg,
-        distLabel = distLabel,
-        outline = outline,
+        healthBar = healthBar,
+        skeleton = skeleton,
     }
 end
 
 local function removeESP(player)
     local obj = ESPObjects[player]
-    if obj and obj.box then
+    if obj then
         obj.box:Destroy()
+        obj.skeleton:Destroy()
     end
     ESPObjects[player] = nil
 end
 
--- Cập nhật ESP mỗi frame
+-- ========================================================
+-- RENDER ESP
+-- ========================================================
 RunService.RenderStepped:Connect(function()
-    if not Config.ESPEnabled then
-        for _, obj in pairs(ESPObjects) do
-            if obj.box then obj.box.Visible = false end
-        end
-        return
-    end
-
-    local localRoot = getRoot(LocalPlayer)
-    if not localRoot then return end
-    local localPos = localRoot.Position
-
     for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and isAlive(player) then
-            local obj = ESPObjects[player]
-            if not obj then
-                createESP(player)
-                obj = ESPObjects[player]
+        local obj = ESPObjects[player]
+
+        if player == LocalPlayer or not Config.ESPEnabled then
+            if obj then
+                obj.box.Visible = false
+                obj.skeleton.Visible = false
             end
-            local root = getRoot(player)
-            if root then
-                local screenPos, onScreen = Camera:WorldToViewportPoint(root.Position)
-                if onScreen then
-                    local dist = (root.Position - localPos).Magnitude
-                    local height = 80 -- chiều cao khung ước lượng
-                    local width = height * 0.5
+            continue
+        end
 
-                    obj.box.Visible = true
-                    obj.box.Size = UDim2.new(0, width, 0, height)
-                    obj.box.Position = UDim2.new(0, screenPos.X - width / 2, 0, screenPos.Y - height / 2)
+        local char = player.Character
+        local hum  = char and char:FindFirstChildOfClass("Humanoid")
 
-                    obj.nameLabel.Size = UDim2.new(1, 0, 0, 16)
-                    obj.nameLabel.Position = UDim2.new(0, 0, 0, -18)
-                    obj.nameLabel.Text = player.Name
+        local visible = char ~= nil and hum ~= nil and hum.Health > 0
+        if visible and Config.LevelFilter then
+            local lvl = getLevel(player)
+            if lvl < Config.MinLevel or lvl > Config.MaxLevel then
+                visible = false
+            end
+        end
 
-                    obj.healthBg.Size = UDim2.new(1, 0, 0, 4)
-                    obj.healthBg.Position = UDim2.new(0, 0, 0, height + 2)
-                    obj.healthBg.Visible = true
+        if not visible then
+            if obj then
+                obj.box.Visible = false
+                obj.skeleton.Visible = false
+            end
+            continue
+        end
 
-                    local hum = player.Character:FindFirstChildOfClass("Humanoid")
-                    local hpRatio = hum and (hum.Health / hum.MaxHealth) or 0
-                    obj.healthBar.Size = UDim2.new(hpRatio, 0, 0, 4)
-                    obj.healthBar.Position = UDim2.new(0, 0, 0, height + 2)
-                    obj.healthBar.Visible = true
+        if not obj then
+            createESP(player)
+            obj = ESPObjects[player]
+        end
 
-                    obj.distLabel.Size = UDim2.new(1, 0, 0, 14)
-                    obj.distLabel.Position = UDim2.new(0, 0, 0, height + 8)
-                    obj.distLabel.Text = string.format("%.0fm", dist)
-                else
-                    obj.box.Visible = false
+        -- Box
+        local minX, minY, maxX, maxY = projectBoundingBox(char)
+        if minX and Config.BoxEnabled then
+            local w, h = maxX - minX, maxY - minY
+            obj.box.Visible = true
+            obj.box.Position = UDim2.new(0, minX, 0, minY)
+            obj.box.Size = UDim2.new(0, w, 0, h)
+
+            obj.nameLbl.Position = UDim2.new(0, -40, 0, -20)
+            obj.nameLbl.Size = UDim2.new(0, w + 80, 0, 16)
+            obj.nameLbl.Text = player.Name
+
+            local lvlText = Config.ShowLevel and ("Lv." .. getLevel(player)) or ""
+            local islandText = Config.ShowIsland and getIslandName(player) or ""
+            obj.infoLbl.Position = UDim2.new(0, -60, 0, h + 2)
+            obj.infoLbl.Size = UDim2.new(0, w + 120, 0, 14)
+            obj.infoLbl.Text = lvlText ~= "" and (lvlText .. (islandText ~= "" and (" | " .. islandText) or ""))
+                                   or islandText
+
+            local hp = hum.Health / math.max(hum.MaxHealth, 1)
+            obj.healthBg.Visible = true
+            obj.healthBg.Position = UDim2.new(0, 0, 1, 2)
+            obj.healthBg.Size = UDim2.new(1, 0, 0, 4)
+            obj.healthBar.Visible = true
+            obj.healthBar.Position = UDim2.new(0, 0, 1, 2)
+            obj.healthBar.Size = UDim2.new(hp, 0, 0, 4)
+            obj.healthBar.BackgroundColor3 = hp > 0.5 and Config.ColorAlly or Config.ColorBox
+        else
+            obj.box.Visible = false
+        end
+
+        -- Skeleton
+        for _, c in ipairs(obj.skeleton:GetChildren()) do
+            if c:IsA("Frame") then c:Destroy() end
+        end
+
+        if Config.SkeletonEnabled then
+            obj.skeleton.Visible = true
+            local bonePairs = getSkeletonPairs(char)
+            for _, pair in ipairs(bonePairs) do
+                local p1, on1 = Camera:WorldToViewportPoint(pair[1].Position)
+                local p2, on2 = Camera:WorldToViewportPoint(pair[2].Position)
+                if on1 and on2 then
+                    drawLine(obj.skeleton, Vector2.new(p1.X, p1.Y), Vector2.new(p2.X, p2.Y), Config.ColorSkeleton)
                 end
             end
         else
-            if ESPObjects[player] then
-                ESPObjects[player].box.Visible = false
-            end
+            obj.skeleton.Visible = false
         end
     end
 end)
 
-Players.PlayerRemoving:Connect(function(player)
-    removeESP(player)
+Players.PlayerRemoving:Connect(removeESP)
+
+-- ========================================================
+-- AIMBOT TEST (Camera)
+-- ========================================================
+local function findBestTarget()
+    local best, bestDist = nil, math.huge
+    local myRoot = getRoot(LocalPlayer)
+    if not myRoot then return nil end
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            local root = getRoot(p)
+            if hum and hum.Health > 0 and root then
+                local dist = (root.Position - myRoot.Position).Magnitude
+                if dist <= Config.AimbotRange then
+                    if Config.LevelFilter then
+                        local lvl = getLevel(p)
+                        if lvl < Config.MinLevel or lvl > Config.MaxLevel then
+                            continue
+                        end
+                    end
+                    if dist < bestDist then
+                        best, bestDist = p, dist
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+RunService.RenderStepped:Connect(function()
+    if not Config.AimbotEnabled then return end
+    local target = findBestTarget()
+    if not target then return end
+
+    local char = target.Character
+    local targetPart = char and (char:FindFirstChild("Head") or getRoot(target))
+    if not targetPart then return end
+
+    local camCF = Camera.CFrame
+    local desired = CFrame.lookAt(camCF.Position, targetPart.Position)
+    Camera.CFrame = Config.AimbotSmooth <= 0
+        and desired
+        or camCF:Lerp(desired, 1 - Config.AimbotSmooth)
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Config.AimbotKey then
+        Config.AimbotEnabled = not Config.AimbotEnabled
+    end
 end)
 
 -- ========================================================
--- 🚀 TELEPORT ALL ĐẢO
+-- MENU REDZ
 -- ========================================================
-local function teleportTo(cf)
-    local char = LocalPlayer.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if root then
-        root.CFrame = cf
-    end
-end
+local MenuGui = Instance.new("ScreenGui")
+MenuGui.Name = "RedzDevMenu"
+MenuGui.ResetOnSpawn = false
+MenuGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
-local function travelToIsland(name)
-    local data = Config.TPList[name]
-    if not data then return end
+local OpenBtn = Instance.new("TextButton")
+OpenBtn.Size = UDim2.new(0, 52, 0, 52)
+OpenBtn.Position = UDim2.new(0, 16, 0, 160)
+OpenBtn.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+OpenBtn.Text = "🛠️"
+OpenBtn.TextColor3 = Color3.fromRGB(255, 70, 70)
+OpenBtn.TextSize = 22
+OpenBtn.Font = Enum.Font.GothamBold
+OpenBtn.AutoButtonColor = false
+OpenBtn.Parent = MenuGui
+Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(1, 0)
+local OpenStroke = Instance.new("UIStroke", OpenBtn)
+OpenStroke.Color = Color3.fromRGB(255, 50, 50)
+OpenStroke.Thickness = 2
+OpenStroke.Transparency = 0.2
 
-    if data.type == "remote" then
-        game:GetService("ReplicatedStorage").Remotes.CommF_:InvokeServer(data.remote)
-    elseif data.type == "cframe" then
-        teleportTo(data.cf)
-    end
-end
+local Menu = Instance.new("Frame")
+Menu.Size = UDim2.new(0, 280, 0, 390)
+Menu.Position = UDim2.new(0, 16, 0, 220)
+Menu.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
+Menu.BorderSizePixel = 0
+Menu.Visible = false
+Menu.Active = true
+Menu.Parent = MenuGui
+Instance.new("UICorner", Menu).CornerRadius = UDim.new(0, 12)
+local MenuStroke = Instance.new("UIStroke", Menu)
+MenuStroke.Color = Color3.fromRGB(255, 45, 45)
+MenuStroke.Thickness = 1.5
+MenuStroke.Transparency = 0.3
 
--- Tạo GUI Teleport nhanh (tùy chọn)
-local TPButton = Instance.new("TextButton")
-TPButton.Size = UDim2.new(0, 140, 0, 34)
-TPButton.Position = UDim2.new(0, 16, 0, 100)
-TPButton.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-TPButton.TextColor3 = Color3.fromRGB(0, 255, 127)
-TPButton.Text = "📍 TELEPORT ĐẢO"
-TPButton.TextSize = 14
-TPButton.Font = Enum.Font.GothamBold
-TPButton.Parent = ESPGui
-Instance.new("UICorner", TPButton).CornerRadius = UDim.new(0, 8)
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 42)
+Header.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+Header.BorderSizePixel = 0
+Header.Parent = Menu
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
 
-local TPFrame = Instance.new("Frame")
-TPFrame.Size = UDim2.new(0, 260, 0, 300)
-TPFrame.Position = UDim2.new(0, 16, 0, 140)
-TPFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
-TPFrame.Visible = false
-TPFrame.Parent = ESPGui
-Instance.new("UICorner", TPFrame).CornerRadius = UDim.new(0, 12)
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -50, 1, 0)
+Title.Position = UDim2.new(0, 14, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "REDZ • DEV TOOL"
+Title.TextColor3 = Color3.fromRGB(255, 80, 80)
+Title.TextSize = 14
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
 
-local UIList = Instance.new("UIListLayout", TPFrame)
-UIList.Padding = UDim.new(0, 4)
-UIList.SortOrder = Enum.SortOrder.LayoutOrder
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 28, 0, 28)
+MinBtn.Position = UDim2.new(1, -34, 0, 7)
+MinBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+MinBtn.Text = "—"
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.TextSize = 16
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.AutoButtonColor = false
+MinBtn.Parent = Header
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
-TPButton.MouseButton1Click:Connect(function()
-    TPFrame.Visible = not TPFrame.Visible
-end)
-
--- Tạo nút cho từng đảo
-for name, _ in pairs(Config.TPList) do
+local function makeToggle(y, label, default, callback)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -16, 0, 26)
-    btn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    btn.Size = UDim2.new(1, -24, 0, 36)
+    btn.Position = UDim2.new(0, 12, 0, y)
+    btn.BackgroundColor3 = default and Color3.fromRGB(0, 170, 100) or Color3.fromRGB(60, 60, 70)
+    btn.Text = label .. (default and ": BẬT" or ": TẮT")
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    btn.Text = name
     btn.TextSize = 12
-    btn.Font = Enum.Font.Gotham
-    btn.Parent = TPFrame
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    btn.Font = Enum.Font.GothamBold
+    btn.AutoButtonColor = false
+    btn.Parent = Menu
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
+    local state = default
     btn.MouseButton1Click:Connect(function()
-        travelToIsland(name)
-        TPFrame.Visible = false
+        state = not state
+        btn.Text = label .. (state and ": BẬT" or ": TẮT")
+        btn.BackgroundColor3 = state and Color3.fromRGB(0, 170, 100) or Color3.fromRGB(60, 60, 70)
+        if callback then callback(state) end
     end)
 end
 
--- ========================================================
--- 🚀 KHỞI CHẠY
--- ========================================================
-print("✅ Projeto Remasterizado Full Script đã load!")
-print("🎯 Aimbot: Nhấn Q để bật/tắt (FOV 360°)")
-print("👁️ ESP: Đang bật cho tất cả người chơi")
-print("📍 Teleport: Bấm nút 'TELEPORT ĐẢO' để chọn đảo")
+makeToggle(52,  "📦 ESP",             Config.ESPEnabled,      function(v) Config.ESPEnabled = v end)
+makeToggle(96,  "🧊 Box ESP",         Config.BoxEnabled,      function(v) Config.BoxEnabled = v end)
+makeToggle(140, "🦴 Skeleton",        Config.SkeletonEnabled, function(v) Config.SkeletonEnabled = v end)
+makeToggle(184, "🏷️ Level",           Config.ShowLevel,       function(v) Config.ShowLevel = v end)
+makeToggle(228, "🏝️ Đảo",             Config.ShowIsland,      function(v) Config.ShowIsland = v end)
+makeToggle(272, "🔢 Lọc 650-750",     Config.LevelFilter,     function(v) Config.LevelFilter = v end)
+makeToggle(316, "🎯 Aimbot 360° (Q)", Config.AimbotEnabled,   function(v) Config.AimbotEnabled = v end)
+
+-- Kéo menu
+local dragMenu, startPos, startTarget = false, nil, nil
+Header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragMenu = true
+        startPos = input.Position
+        startTarget = Menu.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragMenu and (input.UserInputType == Enum.UserInputType.MouseMovement
+    or input.UserInputType == Enum.UserInputType.Touch) then
+        local d = input.Position - startPos
+        Menu.Position = UDim2.new(
+            startTarget.X.Scale, startTarget.X.Offset + d.X,
+            startTarget.Y.Scale, startTarget.Y.Offset + d.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragMenu = false
+    end
+end)
+
+-- Kéo nút mở
+local dragBtn, startPos2, startTarget2 = false, nil, nil
+OpenBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragBtn = true
+        startPos2 = input.Position
+        startTarget2 = OpenBtn.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragBtn and (input.UserInputType == Enum.UserInputType.MouseMovement
+    or input.UserInputType == Enum.UserInputType.Touch) then
+        local d = input.Position - startPos2
+        OpenBtn.Position = UDim2.new(
+            startTarget2.X.Scale, startTarget2.X.Offset + d.X,
+            startTarget2.Y.Scale, startTarget2.Y.Offset + d.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragBtn = false
+    end
+end)
+
+local openStart = nil
+OpenBtn.MouseButton1Down:Connect(function()
+    openStart = OpenBtn.Position
+end)
+
+OpenBtn.MouseButton1Click:Connect(function()
+    if openStart then
+        local moved = math.abs(OpenBtn.Position.X.Offset - openStart.X.Offset) > 10
+            or math.abs(OpenBtn.Position.Y.Offset - openStart.Y.Offset) > 10
+        if not moved then
+            Menu.Visible = not Menu.Visible
+            if Menu.Visible then
+                Menu.Position = UDim2.new(0, OpenBtn.Position.X.Offset + 65, 0, OpenBtn.Position.Y.Offset)
+            end
+        end
+        openStart = nil
+    end
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+    Menu.Visible = false
+end)
